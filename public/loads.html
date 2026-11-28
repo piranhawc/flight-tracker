@@ -361,7 +361,10 @@ function render() {
     '<div class="stat"><span class="stat-label">Pulled</span><span class="stat-mid">' + esc(niceStamp(s.fetched_at)) + "</span></div>";
 
   var h = "";
-  if (!its.length) h = '<p class="empty">AA returned no flights for ' + esc(routeLabel()) + " on this date.</p>";
+  var srch = rt.searches || [], failed = srch.length && srch.every(function(q) { return q.status === "error"; });
+  if (!its.length) h = failed
+    ? '<p class="empty">This pull couldn\'t search ' + esc(routeLabel()) + " — it's a problem on our end, not AA saying the flights are full. Pull again to retry.</p>"
+    : '<p class="empty">AA returned no flights for ' + esc(routeLabel()) + " on this date.</p>";
   else {
     h += '<div class="key"><span><i style="background:var(--series-dim)"></i>confirmed passengers</span><span><i style="background:var(--series-1)"></i>non-revs listed</span><span><i style="background:var(--track);border:1px solid var(--border-2)"></i>open</span></div>';
     its.forEach(function(it) {
