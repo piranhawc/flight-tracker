@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>London seat loads</title>
+<title>Seat loads</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -101,10 +101,11 @@ select.chip { appearance:none; }
 </div>
 
 <main class="container" id="app">
-  <h1>London seat loads</h1>
+  <h1>Seat loads</h1>
   <p class="lede" id="lede">Loading…</p>
 
   <div class="ctl" role="group" aria-label="Route and date">
+    <div class="grp" id="hubs"><span class="lab">Destination</span></div>
     <div class="grp" id="dirs"><span class="lab">Direction</span>
       <button class="chip" type="button" data-dir="to">To London</button>
       <button class="chip" type="button" data-dir="from">From London</button>
@@ -148,11 +149,12 @@ select.chip { appearance:none; }
     </div>
     <div class="days" id="watch-list" style="margin-top:0.8rem"></div>
     <div class="pullrow">
+      <span class="grp" id="pull-dests"><span class="lab">Pull for</span></span>
       <button class="btn" type="button" id="pull-now" style="margin-top:0">Pull now</button>
       <span class="pullstat" id="pull-stat" role="status" aria-live="polite"></span>
     </div>
-    <p class="muted-note" style="margin:0.8rem 0 0">A pull covers the first five dates on this list, all four airports, both directions, and takes about
-    5 minutes per date. The Mac mini picks a request up within 5 minutes. Up to 8 pulls in 24 hours, at least 30 minutes apart. A date drops off once it has passed.</p>
+    <p class="muted-note" style="margin:0.8rem 0 0">A pull covers the first dates on this list (four for one destination, two for both), all five airports, both directions, and takes about
+    6 minutes per date per destination. The Mac mini picks a request up within 5 minutes. Up to 8 pulls in 24 hours, at least 30 minutes apart. A date drops off once it has passed.</p>
   </section>
 
   <section class="card" id="hist-card" style="display:none">
@@ -167,11 +169,15 @@ select.chip { appearance:none; }
 
 <script>
 var token = localStorage.getItem("loads-token") || localStorage.getItem("logbook-token") || null;
-var INDEX = { dates: [], airports: ["GRR","ORD","AZO","SBN"], hub: "LHR" };
+var INDEX = { dates: [], airports: ["GRR","ORD","AZO","SBN","DTW"], hubs: ["LHR","AUH"], hub: "LHR", max_searches: 40 };
+var HUB_NAME = { LHR: "London", AUH: "Abu Dhabi" };
+function hubName(h) { return HUB_NAME[h] || h; }
+function hubs() { return INDEX.hubs || [INDEX.hub || "LHR"]; }
+var PULL_DESTS = null;                // which destinations "Pull now" covers (null = all)
 var WATCH = { dates: [], max: 14 };
 var PULL = null, pullTimer = null;
 var DAY = null;                       // {date, snapshots:[...]} for the chosen date
-var S = { dir: "to", apt: "GRR", date: null, pull: null, sort: "aa" };
+var S = { dir: "to", apt: "GRR", hub: "LHR", date: null, pull: null, sort: "aa" };
 var MON = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 var DOW = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
 
@@ -192,8 +198,8 @@ function niceStamp(t) {
   return DOW[d.getDay()] + " " + MON[d.getMonth()] + " " + d.getDate() + ", " + h + ":" + m + " " + ap;
 }
 function mins(t) { var m = /^(\d{1,2}):(\d{2})\s*([AP])M/i.exec(t || ""); if (!m) return 9999; return ((+m[1] % 12) + (m[3].toUpperCase() === "P" ? 12 : 0)) * 60 + +m[2]; }
-function routeKey() { return S.dir === "to" ? S.apt + "-" + INDEX.hub : INDEX.hub + "-" + S.apt; }
-function routeLabel() { return S.dir === "to" ? S.apt + " → " + INDEX.hub : INDEX.hub + " → " + S.apt; }
+function routeKey() { return S.dir === "to" ? S.apt + "-" + S.hub : S.hub + "-" + S.apt; }
+function routeLabel() { return S.dir === "to" ? S.apt + " → " + S.hub : S.hub + " → " + S.apt; }
 function legKey(l) { return l.flight + " " + l.from + "-" + l.to + " +" + (l._off || 0); }
 // A leg that leaves earlier in the day than the leg before it is the next day's flight (an
 // overnight connection), so it is a different flight from the same number on the search date.
@@ -244,11 +250,21 @@ function legIndex(s, key) {            // flight -> leg, for one snapshot and on
 }
 
 function pushUrl() {
-  history.replaceState(null, "", "?dir=" + S.dir + "&apt=" + S.apt + "&date=" + S.date + (S.sort !== "aa" ? "&sort=" + S.sort : ""));
+  history.replaceState(null, "", "?dest=" + S.hub + "&dir=" + S.dir + "&apt=" + S.apt + "&date=" + S.date + (S.sort !== "aa" ? "&sort=" + S.sort : ""));
 }
 
 function renderControls() {
-  document.querySelectorAll("#dirs .chip").forEach(function(b) { b.setAttribute("aria-pressed", b.dataset.dir === S.dir ? "true" : "false"); });
+  var hg = document.getElementById("hubs");
+  hg.querySelectorAll(".chip").forEach(function(b) { b.remove(); });
+  hubs().forEach(function(code) {
+    var b = document.createElement("button"); b.className = "chip"; b.type = "button"; b.textContent = hubName(code) + " " + code;
+    b.setAttribute("aria-pressed", code === S.hub ? "true" : "false");
+    b.addEventListener("click", function() { S.hub = code; pushUrl(); renderControls(); render(); });
+    hg.appendChild(b);
+  });
+  document.querySelectorAll("#dirs .chip").forEach(function(b) {
+    b.textContent = (b.dataset.dir === "to" ? "To " : "From ") + hubName(S.hub);
+    b.setAttribute("aria-pressed", b.dataset.dir === S.dir ? "true" : "false"); });
   document.getElementById("apt-lab").textContent = S.dir === "to" ? "From" : "To";
   var a = document.getElementById("apts");
   a.querySelectorAll(".chip").forEach(function(b) { b.remove(); });
@@ -422,6 +438,22 @@ function renderWatch() {
   l.querySelectorAll("[data-rm]").forEach(function(b) { b.addEventListener("click", function() { setWatch(b.dataset.rm, false); }); });
   var wd = document.getElementById("watch-date"); wd.min = todayIso(); if (!wd.value) wd.value = S.date >= todayIso() ? S.date : todayIso();
 }
+function pullDests() { return hubs().filter(function(h) { return !PULL_DESTS || PULL_DESTS.indexOf(h) >= 0; }); }
+function datesPerPull(n) { return Math.max(1, Math.floor((INDEX.max_searches || 40) / (INDEX.airports.length * 2 * Math.max(1, n)))); }
+function renderPullDests() {
+  var g = document.getElementById("pull-dests"), on = pullDests();
+  g.querySelectorAll(".chip").forEach(function(b) { b.remove(); });
+  hubs().forEach(function(code) {
+    var b = document.createElement("button"); b.className = "chip"; b.type = "button"; b.textContent = hubName(code);
+    b.setAttribute("aria-pressed", on.indexOf(code) >= 0 ? "true" : "false");
+    b.addEventListener("click", function() {
+      var cur = pullDests(), i = cur.indexOf(code);
+      if (i >= 0) cur.splice(i, 1); else cur.push(code);
+      PULL_DESTS = cur; renderPullDests(); renderPull();
+    });
+    g.appendChild(b);
+  });
+}
 function renderPull() {
   var b = document.getElementById("pull-now"), el = document.getElementById("pull-stat");
   if (!PULL) { el.textContent = ""; return; }
@@ -436,8 +468,9 @@ function renderPull() {
   h += (h ? " " : "") + '<span class="sub">' + left + " of " + PULL.max + " pulls left in this 24 hours" +
     (PULL.next_free ? "; next one frees up " + esc(niceStamp(PULL.next_free)) : "") + ".</span>";
   el.innerHTML = h;
-  b.disabled = PULL.active || left <= 0 || !WATCH.dates.length;
-  b.textContent = PULL.active ? "Pull in progress" : "Pull now";
+  var nd = pullDests().length, k = Math.min(WATCH.dates.length || 1, datesPerPull(nd));
+  b.disabled = PULL.active || left <= 0 || !WATCH.dates.length || !nd;
+  b.textContent = PULL.active ? "Pull in progress" : !nd ? "Pick a destination" : "Pull " + k + (k === 1 ? " date" : " dates") + " now";
 }
 async function loadPull() {
   var was = PULL && PULL.active;
@@ -453,7 +486,7 @@ async function refreshIndex() {
   if (r.ok) { INDEX = await r.json(); renderControls(); renderWatch(); loadDay(); }
 }
 async function pullNow() {
-  var r = await fetch("/api/loads/pull", { method: "POST", headers: Object.assign({ "Content-Type": "application/json" }, authHeaders()), body: "{}" });
+  var r = await fetch("/api/loads/pull", { method: "POST", headers: Object.assign({ "Content-Type": "application/json" }, authHeaders()), body: JSON.stringify({ dests: pullDests() }) });
   var d = await r.json().catch(function() { return {}; });
   if (!r.ok) { document.getElementById("pull-stat").innerHTML = '<span class="bad">' + esc(d.error || "could not queue the pull") + "</span>"; if (r.status !== 400) setTimeout(loadPull, 2500); return; }
   PULL = d; renderPull(); clearTimeout(pullTimer); pullTimer = setTimeout(loadPull, 20000);
@@ -493,6 +526,8 @@ async function initApp() {
   var q = new URLSearchParams(location.search), t = todayIso();
   if (q.get("dir") === "from") S.dir = "from";
   if (INDEX.airports.indexOf((q.get("apt") || "").toUpperCase()) >= 0) S.apt = q.get("apt").toUpperCase();
+  S.hub = hubs()[0];
+  if (hubs().indexOf((q.get("dest") || "").toUpperCase()) >= 0) S.hub = q.get("dest").toUpperCase();
   if (["early","late","seats","nonstop","multi"].indexOf(q.get("sort")) >= 0) S.sort = q.get("sort");
   var want = q.get("date");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(want || "")) {      // default: today if pulled, else the next pulled date, else the latest
@@ -502,7 +537,7 @@ async function initApp() {
   S.date = want; renderControls(); loadDay();
   var w = await fetch("/api/loads/watch", { headers: authHeaders() });
   if (w.ok) WATCH = await w.json();
-  renderWatch(); render(); loadPull();
+  renderWatch(); renderPullDests(); render(); loadPull();
 }
 
 document.querySelectorAll("#dirs .chip").forEach(function(b) { b.addEventListener("click", function() { S.dir = b.dataset.dir; pushUrl(); renderControls(); render(); }); });

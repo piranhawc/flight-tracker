@@ -4660,12 +4660,17 @@ app.put("/api/sponsor/person/:emp", logbookAuth, (req, res) => {
   res.json(p);
 });
 
-// --- Seat loads to/from London (/loads.html) ---
+// --- Seat loads to/from London and Abu Dhabi (/loads.html) ---
 // Snapshots are pushed here by loads_sync.py on the Mac mini, which reads Jetnet Travel Planner's
 // space-available search ONLY when Mike asks for a pull. Nothing in this server contacts AA.
 // data/loads/<flight date>/<pull stamp>.json — every pull is kept, so a date shows its history.
 const LOADS_DIR = path.join(process.env.DATA_DIR || "/app/data", "loads");
-const LOADS_AIRPORTS = ["GRR", "ORD", "AZO", "SBN"];
+const LOADS_AIRPORTS = ["GRR", "ORD", "AZO", "SBN", "DTW"];   // DTW added 2026-12-01
+const LOADS_HUBS = ["LHR", "AUH"];                            // AUH added 2026-12-01
+// Same cap as loads_sync.py: at most 40 searches per sign-in. One destination is 10 searches per date
+// (5 airports x 2 directions), so a pull covers 4 dates for one destination or 2 for both.
+const LOADS_MAX_SEARCHES = 40;
+const loadsDatesPerPull = n => Math.max(1, Math.floor(LOADS_MAX_SEARCHES / (LOADS_AIRPORTS.length * 2 * n)));
 function loadsPulls(date) {
   const d = path.join(LOADS_DIR, date);
   if (!fs.existsSync(d)) return [];
@@ -4703,7 +4708,7 @@ app.get("/api/loads/index", loadsAuth, (req, res) => {
   try {
     const dates = fs.existsSync(LOADS_DIR)
       ? fs.readdirSync(LOADS_DIR).filter(f => /^\d{4}-\d{2}-\d{2}$/.test(f)).sort() : [];
-    res.json({ airports: LOADS_AIRPORTS, hub: "LHR",
+    res.json({ airports: LOADS_AIRPORTS, hubs: LOADS_HUBS, hub: LOADS_HUBS[0], max_searches: LOADS_MAX_SEARCHES,
                dates: dates.map(d => ({ date: d, pulls: loadsPulls(d).length })).filter(d => d.pulls) });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -4730,13 +4735,16 @@ function loadsPullState() {
 app.get("/api/loads/pull", loadsAuth, (req, res) => { const s = loadsPullState(); delete s.log; res.json(s); });
 app.post("/api/loads/pull", loadsAuth, express.json(), (req, res) => {
   try {
-    const s = loadsPullState(), dates = loadsWatch().slice(0, 5);
+    const want = Array.isArray(req.body && req.body.dests) ? req.body.dests.map(String) : LOADS_HUBS;
+    const dests = LOADS_HUBS.filter(h => want.includes(h));
+    if (!dests.length) return res.status(400).json({ error: "pick London, Abu Dhabi or both" });
+    const s = loadsPullState(), dates = loadsWatch().slice(0, loadsDatesPerPull(dests.length));
     if (!dates.length) return res.status(400).json({ error: "add a date to the pull list first" });
     if (s.active) return res.status(409).json({ error: "a pull is already queued or running" });
     if (s.used >= LOADS_PULLS_MAX) return res.status(429).json({ error: `all ${LOADS_PULLS_MAX} pulls for the last 24 hours are used`, next_free: s.next_free });
     const at = new Date().toISOString();
     loadsJsonWrite("pull-log.json", { at: [...s.log, at] });
-    loadsJsonWrite("pull-request.json", { id: Date.now().toString(36), requested_at: at, dates });
+    loadsJsonWrite("pull-request.json", { id: Date.now().toString(36), requested_at: at, dates, dests });
     const out = loadsPullState(); delete out.log; res.json(out);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
