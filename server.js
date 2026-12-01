@@ -4660,13 +4660,15 @@ app.put("/api/sponsor/person/:emp", logbookAuth, (req, res) => {
   res.json(p);
 });
 
-// --- Seat loads to/from London and Abu Dhabi (/loads.html) ---
+// --- Seat loads to/from London (/loads.html) ---
 // Snapshots are pushed here by loads_sync.py on the Mac mini, which reads Jetnet Travel Planner's
 // space-available search ONLY when Mike asks for a pull. Nothing in this server contacts AA.
 // data/loads/<flight date>/<pull stamp>.json — every pull is kept, so a date shows its history.
 const LOADS_DIR = path.join(process.env.DATA_DIR || "/app/data", "loads");
 const LOADS_AIRPORTS = ["GRR", "ORD", "AZO", "SBN", "DTW"];   // DTW added 2026-12-01
-const LOADS_HUBS = ["LHR", "AUH"];                            // AUH added 2026-12-01
+// AUH was added and removed 2026-12-01: Travel Planner won't load AUH at all (Mike). Add a code here
+// (and to DESTS in loads_sync.py) to offer another destination.
+const LOADS_HUBS = ["LHR"];
 // Same cap as loads_sync.py: at most 40 searches per sign-in. One destination is 10 searches per date
 // (5 airports x 2 directions), so a pull covers 4 dates for one destination or 2 for both.
 const LOADS_MAX_SEARCHES = 40;
@@ -4737,7 +4739,7 @@ app.post("/api/loads/pull", loadsAuth, express.json(), (req, res) => {
   try {
     const want = Array.isArray(req.body && req.body.dests) ? req.body.dests.map(String) : LOADS_HUBS;
     const dests = LOADS_HUBS.filter(h => want.includes(h));
-    if (!dests.length) return res.status(400).json({ error: "pick London, Abu Dhabi or both" });
+    if (!dests.length) return res.status(400).json({ error: "pick a destination" });
     const s = loadsPullState(), dates = loadsWatch().slice(0, loadsDatesPerPull(dests.length));
     if (!dates.length) return res.status(400).json({ error: "add a date to the pull list first" });
     if (s.active) return res.status(409).json({ error: "a pull is already queued or running" });

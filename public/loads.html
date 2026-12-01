@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Seat loads</title>
+<title>London seat loads</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -101,7 +101,7 @@ select.chip { appearance:none; }
 </div>
 
 <main class="container" id="app">
-  <h1>Seat loads</h1>
+  <h1 id="h1">London seat loads</h1>
   <p class="lede" id="lede">Loading…</p>
 
   <div class="ctl" role="group" aria-label="Route and date">
@@ -153,8 +153,8 @@ select.chip { appearance:none; }
       <button class="btn" type="button" id="pull-now" style="margin-top:0">Pull now</button>
       <span class="pullstat" id="pull-stat" role="status" aria-live="polite"></span>
     </div>
-    <p class="muted-note" style="margin:0.8rem 0 0">A pull covers the first dates on this list (four for one destination, two for both), all five airports, both directions, and takes about
-    6 minutes per date per destination. The Mac mini picks a request up within 5 minutes. Up to 8 pulls in 24 hours, at least 30 minutes apart. A date drops off once it has passed.</p>
+    <p class="muted-note" style="margin:0.8rem 0 0">A pull covers the first four dates on this list, all five airports, both directions, and takes about
+    6 minutes per date. The Mac mini picks a request up within 5 minutes. Up to 8 pulls in 24 hours, at least 30 minutes apart. A date drops off once it has passed.</p>
   </section>
 
   <section class="card" id="hist-card" style="display:none">
@@ -169,7 +169,7 @@ select.chip { appearance:none; }
 
 <script>
 var token = localStorage.getItem("loads-token") || localStorage.getItem("logbook-token") || null;
-var INDEX = { dates: [], airports: ["GRR","ORD","AZO","SBN","DTW"], hubs: ["LHR","AUH"], hub: "LHR", max_searches: 40 };
+var INDEX = { dates: [], airports: ["GRR","ORD","AZO","SBN","DTW"], hubs: ["LHR"], hub: "LHR", max_searches: 40 };
 var HUB_NAME = { LHR: "London", AUH: "Abu Dhabi" };
 function hubName(h) { return HUB_NAME[h] || h; }
 function hubs() { return INDEX.hubs || [INDEX.hub || "LHR"]; }
@@ -255,6 +255,8 @@ function pushUrl() {
 
 function renderControls() {
   var hg = document.getElementById("hubs");
+  hg.style.display = hubs().length > 1 ? "" : "none";
+  document.getElementById("h1").textContent = hubs().length > 1 ? "Seat loads" : hubName(hubs()[0]) + " seat loads";
   hg.querySelectorAll(".chip").forEach(function(b) { b.remove(); });
   hubs().forEach(function(code) {
     var b = document.createElement("button"); b.className = "chip"; b.type = "button"; b.textContent = hubName(code) + " " + code;
@@ -442,6 +444,7 @@ function pullDests() { return hubs().filter(function(h) { return !PULL_DESTS || 
 function datesPerPull(n) { return Math.max(1, Math.floor((INDEX.max_searches || 40) / (INDEX.airports.length * 2 * Math.max(1, n)))); }
 function renderPullDests() {
   var g = document.getElementById("pull-dests"), on = pullDests();
+  g.style.display = hubs().length > 1 ? "" : "none";
   g.querySelectorAll(".chip").forEach(function(b) { b.remove(); });
   hubs().forEach(function(code) {
     var b = document.createElement("button"); b.className = "chip"; b.type = "button"; b.textContent = hubName(code);
