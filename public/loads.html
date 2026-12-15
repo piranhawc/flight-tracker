@@ -175,6 +175,21 @@ function hubName(h) { return HUB_NAME[h] || h; }
 function hubs() { return INDEX.hubs || [INDEX.hub || "LHR"]; }
 // Airports searched for a destination (Munich: Detroit only). A hub the server doesn't list uses them all.
 function hubAirports(h) { return (INDEX.hub_airports && INDEX.hub_airports[h]) || INDEX.airports; }
+// Dates pulled for the destination being viewed, with that destination's pull count.
+function hubDates() {
+  return INDEX.dates.map(function(d) { return { date: d.date, pulls: d.by_hub ? (d.by_hub[S.hub] || 0) : d.pulls }; })
+    .filter(function(d) { return d.pulls; });
+}
+// This date's pulls that covered the destination being viewed (a London pull has no Munich routes).
+function snaps() {
+  if (!DAY) return [];
+  return DAY.snapshots.filter(function(x) { return Object.keys(x.routes || {}).some(function(k) { return k.split("-").indexOf(S.hub) >= 0; }); });
+}
+// Today if pulled for this destination, else its next pulled date, else its latest.
+function defaultDate() {
+  var t = todayIso(), have = hubDates().map(function(d) { return d.date; });
+  return have.indexOf(t) >= 0 ? t : (have.filter(function(d) { return d > t; })[0] || have[have.length - 1] || t);
+}
 function fixApt() { var a = hubAirports(S.hub); if (a.indexOf(S.apt) < 0) S.apt = a[0]; }
 var PULL_DESTS = null;                // which destinations "Pull now" covers (null = all)
 var WATCH = { dates: [], max: 14 };
@@ -242,9 +257,10 @@ function sortIts(list) {
 }
 
 function snap() {
-  if (!DAY || !DAY.snapshots.length) return null;
-  var i = S.pull == null ? DAY.snapshots.length - 1 : Math.min(S.pull, DAY.snapshots.length - 1);
-  return { i: i, s: DAY.snapshots[i], prev: i > 0 ? DAY.snapshots[i - 1] : null };
+  var all = snaps();
+  if (!all.length) return null;
+  var i = S.pull == null ? all.length - 1 : Math.min(S.pull, all.length - 1);
+  return { i: i, s: all[i], prev: i > 0 ? all[i - 1] : null };
 }
 function legIndex(s, key) {            // flight -> leg, for one snapshot and one route
   var out = {}, rt = s && s.routes && s.routes[key];
@@ -264,7 +280,11 @@ function renderControls() {
   hubs().forEach(function(code) {
     var b = document.createElement("button"); b.className = "chip"; b.type = "button"; b.textContent = hubName(code) + " " + code;
     b.setAttribute("aria-pressed", code === S.hub ? "true" : "false");
-    b.addEventListener("click", function() { S.hub = code; fixApt(); pushUrl(); renderControls(); render(); });
+    b.addEventListener("click", function() {
+      S.hub = code; fixApt();
+      if (!hubDates().some(function(d) { return d.date === S.date; })) { setDate(defaultDate()); return; }
+      S.pull = null; pushUrl(); renderControls(); render();
+    });
     hg.appendChild(b);
   });
   document.querySelectorAll("#dirs .chip").forEach(function(b) {
@@ -282,15 +302,17 @@ function renderControls() {
   document.getElementById("date").value = S.date;
   document.getElementById("sort").value = S.sort;
   var t = todayIso(), past = [], now = [], fut = [];
-  INDEX.dates.forEach(function(d) { (d.date < t ? past : d.date === t ? now : fut).push(d); });
+  var hd = hubDates();
+  hd.forEach(function(d) { (d.date < t ? past : d.date === t ? now : fut).push(d); });
   function chips(list) {
     return list.map(function(d) {
       return '<button class="chip" type="button" data-date="' + d.date + '" aria-pressed="' + (d.date === S.date) + '" title="' + d.pulls + (d.pulls === 1 ? " pull" : " pulls") + '">' + esc(niceDate(d.date)) + "</button>";
     }).join("");
   }
   var h = "";
-  if (!INDEX.dates.length) h = '<span class="muted-note">No dates pulled yet.</span>';
+  if (!hd.length) h = '<span class="muted-note">No dates pulled for ' + esc(hubName(S.hub)) + ' yet.</span>';
   else {
+    h += '<span class="lab">Pulled dates, ' + esc(hubName(S.hub)) + '</span>';
     if (past.length) h += '<span class="lab">Past</span>' + chips(past.slice(-12));
     if (now.length) h += '<span class="lab">Today</span>' + chips(now);
     if (fut.length) h += '<span class="lab">Upcoming</span>' + chips(fut.slice(0, 20));
@@ -338,7 +360,7 @@ function render() {
 
   if (!cur) {
     lede.textContent = routeLabel() + " on " + niceDate(S.date) + " (" + relDay(S.date) + "): nothing pulled for this date.";
-    var near = INDEX.dates.filter(function(d) { return d.date !== S.date; }).sort(function(a, b) {
+    var near = hubDates().filter(function(d) { return d.date !== S.date; }).sort(function(a, b) {
       return Math.abs(parseIso(a.date) - parseIso(S.date)) - Math.abs(parseIso(b.date) - parseIso(S.date)); }).slice(0, 4);
     main.innerHTML = '<p class="empty">No loads have been pulled for <b>' + esc(niceDate(S.date)) + "</b>." +
       (rel === "past" ? " The date has passed, so it can't be pulled now." :
@@ -351,11 +373,11 @@ function render() {
     return;
   }
 
-  var s = cur.s, rt = s.routes[key], n = DAY.snapshots.length;
+  var s = cur.s, rt = s.routes[key], all = snaps(), n = all.length;
   if (n > 1) {
     pg.style.display = "";
     var sel = document.getElementById("pull");
-    sel.innerHTML = DAY.snapshots.map(function(x, i) { return '<option value="' + i + '">' + esc(niceStamp(x.fetched_at)) + (i === n - 1 ? " (latest)" : "") + "</option>"; }).join("");
+    sel.innerHTML = all.map(function(x, i) { return '<option value="' + i + '">' + esc(niceStamp(x.fetched_at)) + (i === n - 1 ? " (latest)" : "") + "</option>"; }).join("");
     sel.value = cur.i;
   }
   var pulled = "pulled " + niceStamp(s.fetched_at) + (n > 1 ? " (pull " + (cur.i + 1) + " of " + n + ")" : "");
@@ -415,14 +437,14 @@ function render() {
 
   if (n > 1) {
     var keys = {}, order = [];
-    DAY.snapshots.forEach(function(x) { var li = legIndex(x, key); Object.keys(li).forEach(function(k) { if (!keys[k]) { keys[k] = li[k]; order.push(k); } }); });
+    all.forEach(function(x) { var li = legIndex(x, key); Object.keys(li).forEach(function(k) { if (!keys[k]) { keys[k] = li[k]; order.push(k); } }); });
     order.sort(function(a, b) { return (keys[a]._off - keys[b]._off) || mins(keys[a].dep) - mins(keys[b].dep); });
     if (order.length) {
       histCard.style.display = "";
-      var t = '<table class="grid hist"><thead><tr><th>Flight</th><th>Departs</th>' + DAY.snapshots.map(function(x) { return '<th class="r">' + esc(niceStamp(x.fetched_at)) + "</th>"; }).join("") + "</tr></thead><tbody>";
+      var t = '<table class="grid hist"><thead><tr><th>Flight</th><th>Departs</th>' + all.map(function(x) { return '<th class="r">' + esc(niceStamp(x.fetched_at)) + "</th>"; }).join("") + "</tr></thead><tbody>";
       order.forEach(function(k) {
         t += '<tr><td><span class="fl">AA ' + esc(keys[k].flight) + '</span> <span class="sub">' + esc(keys[k].from + "-" + keys[k].to) + "</span></td><td>" + esc(keys[k].dep) + dayTag(keys[k]) + "</td>" +
-          DAY.snapshots.map(function(x, i) { var l = legIndex(x, key)[k];
+          all.map(function(x, i) { var l = legIndex(x, key)[k];
             return '<td class="r num' + (i === cur.i ? " now" : "") + '">' + (l && l.available != null ? l.available + ' <span class="sub">(' + (l.nonrevs || 0) + ")</span>" : "–") + "</td>"; }).join("") + "</tr>";
       });
       document.getElementById("hist").innerHTML = t + "</tbody></table>";
@@ -540,10 +562,7 @@ async function initApp() {
   fixApt();
   if (["early","late","seats","nonstop","multi"].indexOf(q.get("sort")) >= 0) S.sort = q.get("sort");
   var want = q.get("date");
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(want || "")) {      // default: today if pulled, else the next pulled date, else the latest
-    var have = INDEX.dates.map(function(d) { return d.date; });
-    want = have.indexOf(t) >= 0 ? t : (have.filter(function(d) { return d > t; })[0] || have[have.length - 1] || t);
-  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(want || "")) want = defaultDate();   // today if pulled, else the next pulled date, else the latest
   S.date = want; renderControls(); loadDay();
   var w = await fetch("/api/loads/watch", { headers: authHeaders() });
   if (w.ok) WATCH = await w.json();

@@ -4678,6 +4678,25 @@ const loadsHubAirports = h => LOADS_HUB_AIRPORTS[h] || LOADS_AIRPORTS;
 const LOADS_MAX_SEARCHES = 40;
 const loadsDatesPerPull = dests => Math.max(1, Math.floor(LOADS_MAX_SEARCHES /
   Math.max(1, dests.reduce((n, h) => n + loadsHubAirports(h).length * 2, 0))));
+// How many pulls of a date covered each destination, so the page can offer only the dates
+// pulled for the destination being viewed. Route keys are "GRR-LHR" / "MUC-DTW".
+const loadsHubCache = new Map();       // "<date>/<file>" -> [hubs]
+function loadsPullsByHub(date) {
+  const out = {};
+  for (const f of loadsPulls(date)) {
+    const k = date + "/" + f;
+    if (!loadsHubCache.has(k)) {
+      let hubs = [];
+      try {
+        const routes = Object.keys(JSON.parse(fs.readFileSync(path.join(LOADS_DIR, date, f), "utf8")).routes || {});
+        hubs = LOADS_HUBS.filter(h => routes.some(r => r.split("-").includes(h)));
+      } catch (e) { /* unreadable pull: counts for no destination */ }
+      loadsHubCache.set(k, hubs);
+    }
+    for (const h of loadsHubCache.get(k)) out[h] = (out[h] || 0) + 1;
+  }
+  return out;
+}
 function loadsPulls(date) {
   const d = path.join(LOADS_DIR, date);
   if (!fs.existsSync(d)) return [];
@@ -4717,7 +4736,7 @@ app.get("/api/loads/index", loadsAuth, (req, res) => {
       ? fs.readdirSync(LOADS_DIR).filter(f => /^\d{4}-\d{2}-\d{2}$/.test(f)).sort() : [];
     res.json({ airports: LOADS_AIRPORTS, hubs: LOADS_HUBS, hub: LOADS_HUBS[0], max_searches: LOADS_MAX_SEARCHES,
                hub_airports: Object.fromEntries(LOADS_HUBS.map(h => [h, loadsHubAirports(h)])),
-               dates: dates.map(d => ({ date: d, pulls: loadsPulls(d).length })).filter(d => d.pulls) });
+               dates: dates.map(d => ({ date: d, pulls: loadsPulls(d).length, by_hub: loadsPullsByHub(d) })).filter(d => d.pulls) });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 // "Pull now" (Mike, 2026-11-26: "initiate a pull immediately. Allow up to 8 a day").
