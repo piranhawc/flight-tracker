@@ -4776,6 +4776,29 @@ app.post("/api/loads/pull", loadsAuth, express.json(), (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// Travel charges (Mike, 2026-12-15): what a pass holder pays per leg, from Travel Planner's
+// Tools > Travel charges. loads_sync.py on the Mac mini stores them in charges.json (each pull
+// prices its new legs in the same sign-in). "Look up charges" queues a lookup for legs still
+// missing; it uses the same request slot and the same 8-per-24h sign-in budget as a pull.
+app.get("/api/loads/charges", loadsAuth, (req, res) => {
+  res.json(loadsJson("charges.json", { cabins: [], passes: [], legs: {} }));
+});
+app.post("/api/loads/charges", loadsAuth, express.json(), (req, res) => {
+  try {
+    const have = loadsJson("charges.json", { legs: {} }).legs || {};
+    const legs = [...new Set((Array.isArray(req.body && req.body.legs) ? req.body.legs : []).map(String))]
+      .filter(k => /^[A-Z]{3}-[A-Z]{3}$/.test(k) && !have[k]).slice(0, 40);
+    if (!legs.length) return res.status(400).json({ error: "every leg is already priced" });
+    const s = loadsPullState();
+    if (s.active) return res.status(409).json({ error: "a pull or lookup is already queued or running" });
+    if (s.used >= LOADS_PULLS_MAX) return res.status(429).json({ error: `all ${LOADS_PULLS_MAX} sign-ins for the last 24 hours are used`, next_free: s.next_free });
+    const at = new Date().toISOString();
+    loadsJsonWrite("pull-log.json", { at: [...s.log, at] });
+    loadsJsonWrite("pull-request.json", { id: Date.now().toString(36), requested_at: at, kind: "charges", legs, dates: [] });
+    const out = loadsPullState(); delete out.log; res.json(out);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 // The dates Mike wants pulled, picked on the page. The Mac mini reads this file
 // (loads_sync.py --watched); this server still never contacts AA or Sabre itself.
 const LOADS_WATCH_MAX = 14;

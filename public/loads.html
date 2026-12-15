@@ -72,6 +72,12 @@ select.chip { appearance:none; }
 .wchip button { background:none; border:0; color:var(--muted); cursor:pointer; font-size:0.95rem; padding:0.15rem 0.45rem; border-radius:999px; }
 .wchip button:hover { color:var(--down); }
 .wchip .st { color:var(--muted); font-weight:500; font-size:0.72rem; margin-left:0.25rem; }
+.itin-head .cost { width:100%; font-size:0.84rem; color:var(--ink-2); }
+.itin-head .cost b { color:var(--ink); font-size:1.02rem; font-weight:800; font-variant-numeric:tabular-nums; }
+.itin-head .cost .sub { margin-left:0.3rem; }
+.chargebar { display:flex; flex-wrap:wrap; align-items:center; gap:0.5rem 1rem; margin:0 0 0.9rem; font-size:0.84rem; color:var(--ink-2); }
+.chargebar .btn { margin-top:0; padding:0.35rem 0.9rem; font-size:0.85rem; }
+.chargebar .btn[disabled] { opacity:0.45; cursor:not-allowed; }
 @media (max-width:640px) { .itin-head .tight { margin-left:0; width:100%; } }
 </style>
 </head>
@@ -126,6 +132,9 @@ select.chip { appearance:none; }
         <option value="nonstop">Nonstop</option>
         <option value="multi">Multi-stop</option>
       </select>
+    </div>
+    <div class="grp"><span class="lab">Charges for</span>
+      <select class="chip" id="passfor" aria-label="Pass type to price"></select>
     </div>
     <div class="grp" id="pullgrp" style="display:none"><span class="lab">Pull</span>
       <select class="chip" id="pull" aria-label="Which pull"></select>
@@ -195,6 +204,11 @@ var PULL_DESTS = null;                // which destinations "Pull now" covers (n
 var WATCH = { dates: [], max: 14 };
 var PULL = null, pullTimer = null;
 var DAY = null;                       // {date, snapshots:[...]} for the chosen date
+// Travel charges per leg from Travel Planner (Tools > Travel charges). Mike books premium for his
+// pass holders, so "Premium" is AA's Business column (domestic First costs the same).
+var CHARGES = { cabins: [], passes: [], legs: {} };
+var PASS = null; try { PASS = localStorage.getItem("loads-pass"); } catch (e) {}
+var chargeErr = "";
 var S = { dir: "to", apt: "GRR", hub: "LHR", date: null, pull: null, sort: "aa" };
 var MON = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 var DOW = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
@@ -254,6 +268,54 @@ function sortIts(list) {
     multi: function(x, y) { return y.n - x.n || x.dep - y.dep; }
   };
   return a.sort(by[S.sort] || by.aa).map(function(x) { return x.it; });
+}
+
+function money(v) { return "$" + v.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ","); }
+function passLabel(p) { return /^VEOP/.test(p) ? "VEOP" : p; }
+function passFor() {
+  var ps = CHARGES.passes || [];
+  if (PASS && ps.indexOf(PASS) >= 0) return PASS;
+  return ps.indexOf("D3 (Guest)") >= 0 ? "D3 (Guest)" : ps[0] || null;
+}
+// Premium (Business column) and Main totals for one itinerary, plus the legs not priced yet.
+function itinCost(it) {
+  var p = passFor(), out = { prem: 0, main: 0, parts: [], missing: [] };
+  it.legs.forEach(function(l) {
+    var k = l.from + "-" + l.to, c = CHARGES.legs[k], v = c && p && c.pass[p];
+    if (!v || !v.total) { if (out.missing.indexOf(k) < 0) out.missing.push(k); return; }
+    out.prem += v.total.Business; out.main += v.total.Main;
+    out.parts.push(l.from + "–" + l.to + " " + money(v.total.Business));
+  });
+  return out;
+}
+function costHtml(it) {
+  var c = itinCost(it);
+  if (!passFor()) return "";
+  if (c.missing.length) return '<span class="cost">Charges: <span class="sub">not looked up for ' + esc(c.missing.join(", ").replace(/-/g, "–")) + "</span></span>";
+  return '<span class="cost">Premium for ' + esc(passLabel(passFor())) + ' <b>' + money(c.prem) + "</b>" +
+    (it.legs.length > 1 ? '<span class="sub">' + esc(c.parts.join(" + ")) + "</span>" : "") +
+    '<span class="sub">· Main ' + money(c.main) + "</span></span>";
+}
+function routeMissing(its) {
+  var m = []; its.forEach(function(it) { itinCost(it).missing.forEach(function(k) { if (m.indexOf(k) < 0) m.push(k); }); }); return m;
+}
+function renderPassFor() {
+  var sel = document.getElementById("passfor"), p = passFor();
+  sel.innerHTML = (CHARGES.passes || []).map(function(x) { return '<option value="' + esc(x) + '">' + esc(passLabel(x)) + "</option>"; }).join("") || "<option>none yet</option>";
+  if (p) sel.value = p;
+}
+async function loadCharges() {
+  var r = await fetch("/api/loads/charges", { headers: authHeaders() });
+  if (r.ok) { CHARGES = await r.json(); CHARGES.legs = CHARGES.legs || {}; }
+  renderPassFor(); render();
+}
+async function lookupCharges(legs) {
+  chargeErr = "";
+  var r = await fetch("/api/loads/charges", { method: "POST", headers: Object.assign({ "Content-Type": "application/json" }, authHeaders()), body: JSON.stringify({ legs: legs }) });
+  var j = await r.json().catch(function() { return {}; });
+  if (!r.ok) chargeErr = j.error || "lookup failed";
+  else PULL = j;
+  render(); loadPull();
 }
 
 function snap() {
@@ -409,6 +471,12 @@ function render() {
     ? '<p class="empty">This pull couldn\'t search ' + esc(routeLabel()) + " — it's a problem on our end, not AA saying the flights are full. Pull again to retry.</p>"
     : '<p class="empty">AA returned no flights for ' + esc(routeLabel()) + " on this date.</p>";
   else {
+    var miss = routeMissing(its), busy = PULL && PULL.active;
+    h += '<div class="chargebar">' + (miss.length
+      ? '<button class="btn" type="button" id="charges-btn"' + (busy ? " disabled" : "") + ">" + (busy ? "Lookup or pull in progress" : "Look up charges (" + miss.length + (miss.length === 1 ? " leg" : " legs") + ")") + "</button>" +
+        '<span>Signs in to Jetnet once (counts toward the 8 a day) and reads Tools › Travel charges.</span>'
+      : '<span>Charges: AA Travel charges, premium = Business column (domestic First is the same), service charge + taxes, for ' + esc(passLabel(passFor() || "")) + ".</span>") +
+      (chargeErr ? '<span class="neg">' + esc(chargeErr) + "</span>" : "") + "</div>";
     h += '<div class="key"><span><i style="background:var(--series-dim)"></i>confirmed passengers</span><span><i style="background:var(--series-1)"></i>non-revs listed</span><span><i style="background:var(--track);border:1px solid var(--border-2)"></i>open</span></div>';
     its.forEach(function(it) {
       var first = it.legs[0], last = it.legs[it.legs.length - 1], t = tight(it);
@@ -416,7 +484,7 @@ function render() {
         (last.arr_note ? ' <span class="sub">' + esc(last.arr_note.replace(/^Arrives /, "")) + "</span>" : "") + "</span>" +
         (it.legs.length === 1 ? '<span class="via">nonstop</span>' : '<span class="layhead"><b>' + esc(it._lay.map(function(x) { return dur(x.mins); }).join(" + ")) + "</b> layover in " +
           esc(it._lay.map(function(x) { return x.at; }).join(", ")) + (it._overnight ? " · overnight" : "") + "</span>") +
-        '<span class="tight">' + (it.legs.length === 1 ? "open seats " : "tightest leg ") + "<b>" + (t == null ? "–" : t) + "</b></span></div>" +
+        '<span class="tight">' + (it.legs.length === 1 ? "open seats " : "tightest leg ") + "<b>" + (t == null ? "–" : t) + "</b></span>" + costHtml(it) + "</div>" +
         '<div class="scrollx"><table class="grid"><thead><tr><th>Flight</th><th>Times</th><th>Load</th><th class="r">Non-revs</th><th class="r">Open</th><th class="r">After listed non-revs</th><th>Open by cabin</th></tr></thead><tbody>' +
         it.legs.map(function(l, i) { return legRow(l, prevLegs, hasPrev) + (i < it._lay.length ? '<tr class="layrow"><td colspan="7"><span class="laybig">' + esc(dur(it._lay[i].mins)) + "</span> layover in " + esc(it._lay[i].at) +
           (it._lay[i].overnight ? " · overnight, departs " + esc(niceDate(addDays(S.date, it.legs[i + 1]._off))) : "") + "</td></tr>" : ""); }).join("") + "</tbody></table></div></div>";
@@ -433,6 +501,8 @@ function render() {
   if (hasPrev) notes.push("▲/▼ under Open compares with the pull before this one (" + niceStamp(cur.prev.fetched_at) + ").");
   if (notes.length) h += '<ul class="notes">' + notes.map(function(x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul>";
   main.innerHTML = h;
+  var cb = document.getElementById("charges-btn");
+  if (cb) cb.addEventListener("click", function() { cb.disabled = true; lookupCharges(routeMissing(its)); });
   document.getElementById("main-note").textContent = (rt.searches || []).map(function(q) { return q.via ? "via " + q.via : (q.nonstop_only === false ? "any connection" : "nonstop only"); }).join(" · ");
 
   if (n > 1) {
@@ -490,7 +560,8 @@ function renderPull() {
   if (!PULL) { el.textContent = ""; return; }
   var st = PULL.status, left = PULL.max - PULL.used, h = "";
   if (PULL.active) {
-    if (!st) h = "<b>Queued.</b> The Mac mini picks it up within 5 minutes (" + esc(PULL.request.dates.map(niceDate).join(", ")) + ").";
+    if (!st) h = "<b>Queued.</b> The Mac mini picks it up within 5 minutes (" + esc(PULL.request.kind === "charges"
+      ? "Travel charges for " + PULL.request.legs.length + " legs" : PULL.request.dates.map(niceDate).join(", ")) + ").";
     else if (st.state === "waiting") h = "<b>Waiting.</b> " + esc(st.message);
     else h = "<b>Running.</b> " + esc(st.message);
   } else if (st) {
@@ -510,7 +581,7 @@ async function loadPull() {
   renderPull();
   clearTimeout(pullTimer);
   if (PULL && PULL.active) pullTimer = setTimeout(loadPull, 20000);
-  else if (was) refreshIndex();                 // a pull just finished: show the new data
+  else if (was) { refreshIndex(); loadCharges(); }   // a pull or lookup just finished: show the new data
 }
 async function refreshIndex() {
   var r = await fetch("/api/loads/index", { headers: authHeaders() });
@@ -566,7 +637,7 @@ async function initApp() {
   S.date = want; renderControls(); loadDay();
   var w = await fetch("/api/loads/watch", { headers: authHeaders() });
   if (w.ok) WATCH = await w.json();
-  renderWatch(); renderPullDests(); render(); loadPull();
+  renderWatch(); renderPullDests(); render(); loadPull(); loadCharges();
 }
 
 document.querySelectorAll("#dirs .chip").forEach(function(b) { b.addEventListener("click", function() { S.dir = b.dataset.dir; pushUrl(); renderControls(); render(); }); });
@@ -577,6 +648,9 @@ document.getElementById("today").addEventListener("click", function() { setDate(
 document.getElementById("pull-now").addEventListener("click", pullNow);
 document.getElementById("watch-add").addEventListener("click", function() { var v = document.getElementById("watch-date").value; if (v) setWatch(v, true); });
 document.getElementById("sort").addEventListener("change", function() { S.sort = this.value; pushUrl(); render(); });
+document.getElementById("passfor").addEventListener("change", function() {
+  PASS = this.value; try { localStorage.setItem("loads-pass", PASS); } catch (e) {} render();
+});
 document.getElementById("pull").addEventListener("change", function() { S.pull = +this.value; render(); });
 
 document.getElementById("login-form").addEventListener("submit", async function(e) {
