@@ -3380,7 +3380,6 @@ async function reconcileExistingLogbook(lookbackDays = 14) {
       return hits.some(h =>
         Math.abs(new Date(h.date + "T00:00:00Z").getTime() - legMs) <= 864e5);
     };
-    const todayIso = new Date().toISOString().slice(0, 10);
     // 14-day lookback (was 60): FTG/OX/drops surface within days, flown legs
     // are protected by the actuals-guard anyway, and the old window re-fetched
     // dozens of stable pairings every 6h (Sabre access reduction, 2026-07-21).
@@ -3421,17 +3420,24 @@ async function reconcileExistingLogbook(lookbackDays = 14) {
       // Both sources must agree before anything is removed: gone from the
       // calendar AND absent from HI1/HI2 for a bid month HI actually covers.
       // Either one alone has been wrong in practice.
+      //
+      // Past legs count too. A sick call (HI RMV column: removal code 15, or
+      // SK) drops the trip from both sources on the day, but reconcile only
+      // runs in the next trip's post-trip window — by then the legs were in
+      // the past and a future-only rule kept them (9965, Nov 2-5 2026, sick,
+      // stayed in the logbook). Actual times don't protect an auto-log leg
+      // here either: they come from tracking the FLIGHT, which operated
+      // without Mike. HI keeps flown trips in HI1 for the whole bid month, so
+      // a trip Mike did fly is never "absent from HI" for a covered month.
       const survivors = [];
       for (const leg of legs) {
-        const isFutureLeg = leg.date && String(leg.date) >= todayIso;
-        const flewAlready = !!(leg.actual_out || leg.actual_in || leg.block_min_actual);
         const tripGoneFromHi = hiTrips && hiEps && hiEps.has(Number(leg.ep)) &&
           !hiTrips.has(`${leg.ep}/${leg.seq}`);
-        if (calLegs && isFutureLeg && !flewAlready && leg._auto_filled &&
+        if (calLegs && leg._auto_filled &&
             !leg._removed_manual && !calendarHasLeg(leg) && tripGoneFromHi) {
           if (!leg._removed_at) {
             leg._removed_at = new Date().toISOString();
-            leg._removed_reason = "removed from your schedule: gone from the calendar and absent from HI1/HI2";
+            leg._removed_reason = "removed from your schedule (sick call, drop or trade): gone from the calendar and absent from HI1/HI2";
             leg._reconciliation_status = "dropped";
             console.log(`[reconcile-cleanup] removed ${leg.flight} ${leg.date} (trip ${leg.ep}/${leg.seq} no longer on the HI schedule)`);
             changedAny = true;
