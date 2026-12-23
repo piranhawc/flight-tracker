@@ -228,7 +228,13 @@
     #header .left { gap:7px; }
     #header .title { font-size:13px; letter-spacing:2px; }
     #header .right { gap:4px; }
-    .btn .blbl { display:none; }   /* icon-only nav on phones */
+    /* Phones: the nav is its own row under the title, labels shown, and it
+       swipes sideways when it is wider than the screen. Icon-only buttons
+       crammed beside the title didn't read as links on an iPhone. */
+    #header { flex-wrap:wrap; row-gap:7px; }
+    #header .right { order:3; width:100%; overflow-x:auto; overflow-y:hidden; -webkit-overflow-scrolling:touch; scrollbar-width:none; padding-bottom:2px; }
+    #header .right::-webkit-scrollbar { display:none; }
+    #header .right .btn { flex:none; white-space:nowrap; padding:7px 11px; font-size:11px; }
     #header .meta.ver { display:none; }
     #header .meta { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:96px; }
     /* NEXT chip owns the top edge; TRACK drops below it */
