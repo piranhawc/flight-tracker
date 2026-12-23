@@ -4681,9 +4681,11 @@ const LOADS_HUB_AIRPORTS = { MUC: ["DTW"] };
 const loadsHubAirports = h => LOADS_HUB_AIRPORTS[h] || LOADS_AIRPORTS;
 // Same cap as loads_sync.py: at most 40 searches per sign-in. London is 10 searches per date
 // (5 airports x 2 directions), Munich 2, so a pull covers 4 dates for London alone, 3 for both.
+// A pull can name fewer airports (Mike, 2026-12-23: "GRR and SBN, not GRR or SBN"), which fits
+// more dates. A hub in LOADS_HUB_AIRPORTS always uses its own list.
 const LOADS_MAX_SEARCHES = 40;
-const loadsDatesPerPull = dests => Math.max(1, Math.floor(LOADS_MAX_SEARCHES /
-  Math.max(1, dests.reduce((n, h) => n + loadsHubAirports(h).length * 2, 0))));
+const loadsDatesPerPull = (dests, airports) => Math.max(1, Math.floor(LOADS_MAX_SEARCHES /
+  Math.max(1, dests.reduce((n, h) => n + (LOADS_HUB_AIRPORTS[h] || airports).length * 2, 0))));
 // How many pulls of a date covered each destination, so the page can offer only the dates
 // pulled for the destination being viewed. Route keys are "GRR-LHR" / "MUC-DTW".
 const loadsHubCache = new Map();       // "<date>/<file>" -> [hubs]
@@ -4771,13 +4773,16 @@ app.post("/api/loads/pull", loadsAuth, express.json(), (req, res) => {
     const want = Array.isArray(req.body && req.body.dests) ? req.body.dests.map(String) : LOADS_HUBS;
     const dests = LOADS_HUBS.filter(h => want.includes(h));
     if (!dests.length) return res.status(400).json({ error: "pick a destination" });
-    const s = loadsPullState(), dates = loadsWatch().slice(0, loadsDatesPerPull(dests));
+    const wantA = Array.isArray(req.body && req.body.airports) ? req.body.airports.map(String) : LOADS_AIRPORTS;
+    const airports = LOADS_AIRPORTS.filter(a => wantA.includes(a));
+    if (!airports.length && dests.some(h => !LOADS_HUB_AIRPORTS[h])) return res.status(400).json({ error: "pick an airport" });
+    const s = loadsPullState(), dates = loadsWatch().slice(0, loadsDatesPerPull(dests, airports));
     if (!dates.length) return res.status(400).json({ error: "add a date to the pull list first" });
     if (s.active) return res.status(409).json({ error: "a pull is already queued or running" });
     if (s.used >= LOADS_PULLS_MAX) return res.status(429).json({ error: `all ${LOADS_PULLS_MAX} pulls for the last 24 hours are used`, next_free: s.next_free });
     const at = new Date().toISOString();
     loadsJsonWrite("pull-log.json", { at: [...s.log, at] });
-    loadsJsonWrite("pull-request.json", { id: Date.now().toString(36), requested_at: at, dates, dests });
+    loadsJsonWrite("pull-request.json", { id: Date.now().toString(36), requested_at: at, dates, dests, airports });
     const out = loadsPullState(); delete out.log; res.json(out);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });

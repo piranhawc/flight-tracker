@@ -21,6 +21,8 @@ select.chip { appearance:none; }
 .days .lab { color:var(--muted); font-size:0.7rem; text-transform:uppercase; letter-spacing:0.05em; font-weight:600; margin:0 0.2rem 0 0.6rem; }
 .days .lab:first-child { margin-left:0; }
 .days .chip { font-size:0.78rem; padding:0.22rem 0.65rem; }
+h3.rt { display:flex; flex-wrap:wrap; align-items:baseline; gap:0.2rem 0.7rem; margin:1.4rem 0 0.7rem; font-size:1.02rem; }
+h3.rt .sub { font-weight:400; }
 .itin { border:1px solid var(--border); border-radius:10px; margin:0 0 0.9rem; overflow:hidden; }
 .itin:last-child { margin-bottom:0; }
 .itin-head { display:flex; flex-wrap:wrap; align-items:baseline; gap:0.3rem 1rem; padding:0.7rem 0.9rem;
@@ -110,6 +112,23 @@ select.chip { appearance:none; }
   <h1 id="h1">Seat loads</h1>
   <p class="lede" id="lede">Loading…</p>
 
+  <section class="card" id="watch-card" style="margin-top:1.4rem">
+    <div class="cardhead"><h2>Pull loads</h2><span class="muted-note" id="watch-note"></span></div>
+    <div class="pullrow" style="margin-top:0">
+      <button class="btn" type="button" id="pull-now" style="margin-top:0">Pull now</button>
+      <span class="grp" id="pull-dests"><span class="lab">Pull for</span></span>
+      <span class="grp" id="pull-apts"><span class="lab">Airports</span></span>
+      <span class="pullstat" id="pull-stat" role="status" aria-live="polite"></span>
+    </div>
+    <div class="watchrow" style="margin-top:1rem">
+      <input class="date" type="date" id="watch-date" aria-label="Date to add to the pull list">
+      <button class="chip" type="button" id="watch-add">Add date</button>
+      <span class="err" id="watch-err"></span>
+    </div>
+    <div class="days" id="watch-list" style="margin-top:0.8rem"></div>
+    <p class="muted-note" id="pull-about" style="margin:0.8rem 0 0"></p>
+  </section>
+
   <div class="ctl" role="group" aria-label="Route and date">
     <div class="grp" id="hubs"><span class="lab">Destination</span></div>
     <div class="grp" id="dirs"><span class="lab">Direction</span>
@@ -149,23 +168,6 @@ select.chip { appearance:none; }
     <div id="main"></div>
   </section>
 
-  <section class="card" id="watch-card">
-    <div class="cardhead"><h2>Dates to pull</h2><span class="muted-note" id="watch-note"></span></div>
-    <div class="watchrow">
-      <input class="date" type="date" id="watch-date" aria-label="Date to add to the pull list">
-      <button class="chip" type="button" id="watch-add">Add date</button>
-      <span class="err" id="watch-err"></span>
-    </div>
-    <div class="days" id="watch-list" style="margin-top:0.8rem"></div>
-    <div class="pullrow">
-      <span class="grp" id="pull-dests"><span class="lab">Pull for</span></span>
-      <button class="btn" type="button" id="pull-now" style="margin-top:0">Pull now</button>
-      <span class="pullstat" id="pull-stat" role="status" aria-live="polite"></span>
-    </div>
-    <p class="muted-note" style="margin:0.8rem 0 0">A pull covers the first dates on this list (four for London, three with Munich too), both directions:
-    London from all five airports, Munich from Detroit only. London takes about 6 minutes per date, Munich about 1. The Mac mini picks a request up within 5 minutes. Up to 8 pulls in 24 hours, at least 30 minutes apart. A date drops off once it has passed.</p>
-  </section>
-
   <section class="card" id="hist-card" style="display:none">
     <div class="cardhead"><h2>Open seats by pull</h2><span class="muted-note">each flight on this route, one column per pull; non-revs listed in brackets</span></div>
     <div class="scrollx" id="hist"></div>
@@ -189,17 +191,19 @@ function hubDates() {
   return INDEX.dates.map(function(d) { return { date: d.date, pulls: d.by_hub ? (d.by_hub[S.hub] || 0) : d.pulls }; })
     .filter(function(d) { return d.pulls; });
 }
-// This date's pulls that covered the destination being viewed (a London pull has no Munich routes).
+// This date's pulls that covered any route being viewed (a pull can cover some airports only).
 function snaps() {
   if (!DAY) return [];
-  return DAY.snapshots.filter(function(x) { return Object.keys(x.routes || {}).some(function(k) { return k.split("-").indexOf(S.hub) >= 0; }); });
+  return DAY.snapshots.filter(function(x) { return S.apts.some(function(a) { return x.routes && x.routes[routeKey(a)]; }); });
 }
 // Today if pulled for this destination, else its next pulled date, else its latest.
 function defaultDate() {
   var t = todayIso(), have = hubDates().map(function(d) { return d.date; });
   return have.indexOf(t) >= 0 ? t : (have.filter(function(d) { return d > t; })[0] || have[have.length - 1] || t);
 }
-function fixApt() { var a = hubAirports(S.hub); if (a.indexOf(S.apt) < 0) S.apt = a[0]; }
+// Keep the airports this destination has, in the site's order; fall back to its first one.
+function fixApt() { var a = hubAirports(S.hub), on = a.filter(function(x) { return S.apts.indexOf(x) >= 0; }); S.apts = on.length ? on : [a[0]]; }
+var PULL_APTS = null;                 // which airports "Pull now" covers (null = all)
 var PULL_DESTS = null;                // which destinations "Pull now" covers (null = all)
 var WATCH = { dates: [], max: 14 };
 var PULL = null, pullTimer = null;
@@ -209,7 +213,7 @@ var DAY = null;                       // {date, snapshots:[...]} for the chosen 
 var CHARGES = { cabins: [], passes: [], legs: {} };
 var PASS = null; try { PASS = localStorage.getItem("loads-pass"); } catch (e) {}
 var chargeErr = "";
-var S = { dir: "to", apt: "GRR", hub: "LHR", date: null, pull: null, sort: "aa" };
+var S = { dir: "to", apts: ["GRR"], hub: "LHR", date: null, pull: null, sort: "aa" };
 var MON = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 var DOW = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
 
@@ -230,8 +234,8 @@ function niceStamp(t) {
   return DOW[d.getDay()] + " " + MON[d.getMonth()] + " " + d.getDate() + ", " + h + ":" + m + " " + ap;
 }
 function mins(t) { var m = /^(\d{1,2}):(\d{2})\s*([AP])M/i.exec(t || ""); if (!m) return 9999; return ((+m[1] % 12) + (m[3].toUpperCase() === "P" ? 12 : 0)) * 60 + +m[2]; }
-function routeKey() { return S.dir === "to" ? S.apt + "-" + S.hub : S.hub + "-" + S.apt; }
-function routeLabel() { return S.dir === "to" ? S.apt + " → " + S.hub : S.hub + " → " + S.apt; }
+function routeKey(a) { return S.dir === "to" ? a + "-" + S.hub : S.hub + "-" + a; }
+function routeLabel(a) { a = a || S.apts.join(", "); return S.dir === "to" ? a + " → " + S.hub : S.hub + " → " + a; }
 function legKey(l) { return l.flight + " " + l.from + "-" + l.to + " +" + (l._off || 0); }
 // A leg that leaves earlier in the day than the leg before it is the next day's flight (an
 // overnight connection), so it is a different flight from the same number on the search date.
@@ -322,7 +326,13 @@ function snap() {
   var all = snaps();
   if (!all.length) return null;
   var i = S.pull == null ? all.length - 1 : Math.min(S.pull, all.length - 1);
-  return { i: i, s: all[i], prev: i > 0 ? all[i - 1] : null };
+  return { i: i, s: all[i], all: all };
+}
+// One route's numbers as of the chosen pull: the latest pull up to it that included the route,
+// and the one before that to compare with.
+function routeSnap(cur, key) {
+  var had = cur.all.slice(0, cur.i + 1).filter(function(x) { return x.routes[key]; });
+  return { s: had[had.length - 1] || null, prev: had[had.length - 2] || null };
 }
 function legIndex(s, key) {            // flight -> leg, for one snapshot and one route
   var out = {}, rt = s && s.routes && s.routes[key];
@@ -331,7 +341,7 @@ function legIndex(s, key) {            // flight -> leg, for one snapshot and on
 }
 
 function pushUrl() {
-  history.replaceState(null, "", "?dest=" + S.hub + "&dir=" + S.dir + "&apt=" + S.apt + "&date=" + S.date + (S.sort !== "aa" ? "&sort=" + S.sort : ""));
+  history.replaceState(null, "", "?dest=" + S.hub + "&dir=" + S.dir + "&apt=" + S.apts.join(",") + "&date=" + S.date + (S.sort !== "aa" ? "&sort=" + S.sort : ""));
 }
 
 function renderControls() {
@@ -357,8 +367,13 @@ function renderControls() {
   a.querySelectorAll(".chip").forEach(function(b) { b.remove(); });
   hubAirports(S.hub).forEach(function(code) {
     var b = document.createElement("button"); b.className = "chip"; b.type = "button"; b.textContent = code;
-    b.setAttribute("aria-pressed", code === S.apt ? "true" : "false");
-    b.addEventListener("click", function() { S.apt = code; pushUrl(); renderControls(); render(); });
+    b.setAttribute("aria-pressed", S.apts.indexOf(code) >= 0 ? "true" : "false");
+    b.addEventListener("click", function() {       // tap to add or remove; one always stays on
+      var on = S.apts.slice(), i = on.indexOf(code);
+      if (i >= 0) on.splice(i, 1); else on.push(code);
+      if (!on.length) return;
+      S.apts = on; fixApt(); S.pull = null; pushUrl(); renderControls(); render();
+    });
     a.appendChild(b);
   });
   document.getElementById("date").value = S.date;
@@ -412,7 +427,7 @@ function legRow(l, prevLegs, hasPrev) {
 }
 
 function render() {
-  var key = routeKey(), cur = snap(), lede = document.getElementById("lede"), main = document.getElementById("main");
+  var cur = snap(), lede = document.getElementById("lede"), main = document.getElementById("main");
   var tiles = document.getElementById("tiles"), histCard = document.getElementById("hist-card"), pg = document.getElementById("pullgrp");
   var rel = S.date < todayIso() ? "past" : S.date === todayIso() ? "today" : "upcoming";
   document.title = routeLabel() + " loads · " + niceDate(S.date);
@@ -422,9 +437,11 @@ function render() {
 
   if (!cur) {
     lede.textContent = routeLabel() + " on " + niceDate(S.date) + " (" + relDay(S.date) + "): nothing pulled for this date.";
+    var other = DAY && DAY.snapshots.length ? Object.keys(DAY.snapshots[DAY.snapshots.length - 1].routes || {}).join(", ").replace(/-/g, " → ") : "";
     var near = hubDates().filter(function(d) { return d.date !== S.date; }).sort(function(a, b) {
       return Math.abs(parseIso(a.date) - parseIso(S.date)) - Math.abs(parseIso(b.date) - parseIso(S.date)); }).slice(0, 4);
-    main.innerHTML = '<p class="empty">No loads have been pulled for <b>' + esc(niceDate(S.date)) + "</b>." +
+    main.innerHTML = '<p class="empty">No loads have been pulled for ' + esc(routeLabel()) + " on <b>" + esc(niceDate(S.date)) + "</b>." +
+      (other ? " The latest pull of this date covered " + esc(other) + "." : "") +
       (rel === "past" ? " The date has passed, so it can't be pulled now." :
         (WATCH.dates.indexOf(S.date) >= 0 ? " It is on the pull list and will be filled by the next pull." :
           ' <button class="linkbtn" type="button" id="watch-this">Add it to the pull list</button>')) + "</p>" +
@@ -435,7 +452,7 @@ function render() {
     return;
   }
 
-  var s = cur.s, rt = s.routes[key], all = snaps(), n = all.length;
+  var s = cur.s, all = cur.all, n = all.length;
   if (n > 1) {
     pg.style.display = "";
     var sel = document.getElementById("pull");
@@ -446,80 +463,94 @@ function render() {
   lede.textContent = routeLabel() + " on " + niceDate(S.date) + " (" + relDay(S.date) + "), " + pulled + "." +
     (rel === "past" ? " This date has passed; these are the numbers from that pull." : "");
 
-  if (!rt) {
-    main.innerHTML = '<p class="empty">This pull didn\'t include ' + esc(routeLabel()) + ".</p>" +
-      '<p class="muted-note">It covered: ' + esc(Object.keys(s.routes).join(", ").replace(/-/g, " → ") || "nothing") + (s.note ? ". " + esc(s.note) : "") + "</p>";
-    return;
-  }
-
-  var its = sortIts(rt.itineraries);
-  var prevLegs = cur.prev ? legIndex(cur.prev, key) : {}, hasPrev = !!cur.prev;
-  var best = null; its.forEach(function(it) { var t = tight(it); if (t != null && (best == null || t > best.t)) best = { t: t, it: it }; });
-  var legs = legIndex(s, key), nLegs = Object.keys(legs).length;
+  var multi = S.apts.length > 1, best = null, nIts = 0, flights = {}, allIts = [];
+  var routes = S.apts.map(function(a) {
+    var key = routeKey(a), r = routeSnap(cur, key), rt = r.s && r.s.routes[key];
+    var o = { apt: a, key: key, s: r.s, prev: r.prev, rt: rt, its: rt ? sortIts(rt.itineraries) : [] };
+    o.its.forEach(function(it) { var t = tight(it); if (t != null && (best == null || t > best.t)) best = { t: t, it: it }; });
+    nIts += o.its.length; allIts = allIts.concat(o.its);
+    Object.keys(legIndex(o.s, key)).forEach(function(k) { flights[k] = 1; });
+    return o;
+  });
 
   tiles.style.display = "";
   tiles.innerHTML =
-    '<div class="stat"><span class="stat-label">Itineraries</span><span class="stat-big">' + its.length + "</span></div>" +
-    '<div class="stat"><span class="stat-label">Flights involved</span><span class="stat-big">' + nLegs + "</span></div>" +
+    '<div class="stat"><span class="stat-label">Itineraries</span><span class="stat-big">' + nIts + "</span></div>" +
+    '<div class="stat"><span class="stat-label">Flights involved</span><span class="stat-big">' + Object.keys(flights).length + "</span></div>" +
     '<div class="stat"><span class="stat-label">Most open seats, tightest leg</span><span class="stat-big">' + (best ? best.t : "–") +
       (best ? '<span class="unit">' + esc(best.it.legs.map(function(l) { return "AA " + l.flight; }).join(" + ")) + "</span>" : "") + "</span></div>" +
     '<div class="stat"><span class="stat-label">Pulled</span><span class="stat-mid">' + esc(niceStamp(s.fetched_at)) + "</span></div>";
 
-  var h = "";
-  var srch = rt.searches || [], failed = srch.length && srch.every(function(q) { return q.status === "error"; });
-  if (!its.length) h = failed
-    ? '<p class="empty">This pull couldn\'t search ' + esc(routeLabel()) + " — it's a problem on our end, not AA saying the flights are full. Pull again to retry.</p>"
-    : '<p class="empty">AA returned no flights for ' + esc(routeLabel()) + " on this date.</p>";
-  else {
-    var miss = routeMissing(its), busy = PULL && PULL.active;
+  var h = "", miss = routeMissing(allIts);
+  if (allIts.length) {
+    var busy = PULL && PULL.active;
     h += '<div class="chargebar">' + (miss.length
       ? '<button class="btn" type="button" id="charges-btn"' + (busy ? " disabled" : "") + ">" + (busy ? "Lookup or pull in progress" : "Look up charges (" + miss.length + (miss.length === 1 ? " leg" : " legs") + ")") + "</button>" +
         '<span>Signs in to Jetnet once (counts toward the 8 a day) and reads Tools › Travel charges.</span>'
       : '<span>Charges: AA Travel charges, premium = Business column (domestic First is the same), service charge + taxes, for ' + esc(passLabel(passFor() || "")) + ".</span>") +
       (chargeErr ? '<span class="neg">' + esc(chargeErr) + "</span>" : "") + "</div>";
     h += '<div class="key"><span><i style="background:var(--series-dim)"></i>confirmed passengers</span><span><i style="background:var(--series-1)"></i>non-revs listed</span><span><i style="background:var(--track);border:1px solid var(--border-2)"></i>open</span></div>';
-    its.forEach(function(it) {
-      var first = it.legs[0], last = it.legs[it.legs.length - 1], t = tight(it);
-      h += '<div class="itin"><div class="itin-head"><span class="when">' + esc(first.from) + " " + esc(first.dep) + " → " + esc(last.to) + " " + esc(last.arr) +
-        (last.arr_note ? ' <span class="sub">' + esc(last.arr_note.replace(/^Arrives /, "")) + "</span>" : "") + "</span>" +
-        (it.legs.length === 1 ? '<span class="via">nonstop</span>' : '<span class="layhead"><b>' + esc(it._lay.map(function(x) { return dur(x.mins); }).join(" + ")) + "</b> layover in " +
-          esc(it._lay.map(function(x) { return x.at; }).join(", ")) + (it._overnight ? " · overnight" : "") + "</span>") +
-        '<span class="tight">' + (it.legs.length === 1 ? "open seats " : "tightest leg ") + "<b>" + (t == null ? "–" : t) + "</b></span>" + costHtml(it) + "</div>" +
-        '<div class="scrollx"><table class="grid"><thead><tr><th>Flight</th><th>Times</th><th>Load</th><th class="r">Non-revs</th><th class="r">Open</th><th class="r">After listed non-revs</th><th>Open by cabin</th></tr></thead><tbody>' +
-        it.legs.map(function(l, i) { return legRow(l, prevLegs, hasPrev) + (i < it._lay.length ? '<tr class="layrow"><td colspan="7"><span class="laybig">' + esc(dur(it._lay[i].mins)) + "</span> layover in " + esc(it._lay[i].at) +
-          (it._lay[i].overnight ? " · overnight, departs " + esc(niceDate(addDays(S.date, it.legs[i + 1]._off))) : "") + "</td></tr>" : ""); }).join("") + "</tbody></table></div></div>";
-    });
   }
-  var notes = [];
-  (rt.searches || []).forEach(function(q) {
-    var how = q.via ? "via " + q.via : (q.nonstop_only === false ? "with any connection" : "nonstop");
-    if (q.status === "none") notes.push("AA found no flights " + how + ".");
-    else if (q.status !== "ok") notes.push("Search " + how + " failed: " + (q.message || "unknown error") + ".");
-    else if (q.message) notes.push("Search " + how + ": " + q.message + ".");
-  });
-  if (s.note) notes.push(s.note);
-  if (hasPrev) notes.push("▲/▼ under Open compares with the pull before this one (" + niceStamp(cur.prev.fetched_at) + ").");
-  if (notes.length) h += '<ul class="notes">' + notes.map(function(x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul>";
+  h += routes.map(function(o) { return routeHtml(o, multi, s); }).join("");
   main.innerHTML = h;
   var cb = document.getElementById("charges-btn");
-  if (cb) cb.addEventListener("click", function() { cb.disabled = true; lookupCharges(routeMissing(its)); });
-  document.getElementById("main-note").textContent = (rt.searches || []).map(function(q) { return q.via ? "via " + q.via : (q.nonstop_only === false ? "any connection" : "nonstop only"); }).join(" · ");
+  if (cb) cb.addEventListener("click", function() { cb.disabled = true; lookupCharges(miss); });
+  document.getElementById("main-note").textContent = multi ? "" : howSearched(routes[0].rt);
 
   if (n > 1) {
     var keys = {}, order = [];
-    all.forEach(function(x) { var li = legIndex(x, key); Object.keys(li).forEach(function(k) { if (!keys[k]) { keys[k] = li[k]; order.push(k); } }); });
+    var idx = all.map(function(x) { var m = {}; routes.forEach(function(o) { var li = legIndex(x, o.key); Object.keys(li).forEach(function(k) { m[k] = li[k]; }); }); return m; });
+    idx.forEach(function(li) { Object.keys(li).forEach(function(k) { if (!keys[k]) { keys[k] = li[k]; order.push(k); } }); });
     order.sort(function(a, b) { return (keys[a]._off - keys[b]._off) || mins(keys[a].dep) - mins(keys[b].dep); });
     if (order.length) {
       histCard.style.display = "";
       var t = '<table class="grid hist"><thead><tr><th>Flight</th><th>Departs</th>' + all.map(function(x) { return '<th class="r">' + esc(niceStamp(x.fetched_at)) + "</th>"; }).join("") + "</tr></thead><tbody>";
       order.forEach(function(k) {
         t += '<tr><td><span class="fl">AA ' + esc(keys[k].flight) + '</span> <span class="sub">' + esc(keys[k].from + "-" + keys[k].to) + "</span></td><td>" + esc(keys[k].dep) + dayTag(keys[k]) + "</td>" +
-          all.map(function(x, i) { var l = legIndex(x, key)[k];
+          idx.map(function(li, i) { var l = li[k];
             return '<td class="r num' + (i === cur.i ? " now" : "") + '">' + (l && l.available != null ? l.available + ' <span class="sub">(' + (l.nonrevs || 0) + ")</span>" : "–") + "</td>"; }).join("") + "</tr>";
       });
       document.getElementById("hist").innerHTML = t + "</tbody></table>";
     }
   }
+}
+
+function howSearched(rt) {
+  return ((rt && rt.searches) || []).map(function(q) { return q.via ? "via " + q.via : (q.nonstop_only === false ? "any connection" : "nonstop only"); }).join(" · ");
+}
+// One route: heading (when several are shown), itineraries, notes.
+function routeHtml(o, multi, shown) {
+  var label = routeLabel(o.apt), rt = o.rt, its = o.its, s = o.s;
+  var h = multi ? '<h3 class="rt">' + esc(label) + '<span class="sub">' + esc(rt ? its.length + (its.length === 1 ? " itinerary" : " itineraries") + " · " + howSearched(rt) : "") + "</span></h3>" : "";
+  if (!rt) return h + '<p class="empty">This pull didn\'t include ' + esc(label) + ".</p>";
+  if (s !== shown) h += '<p class="muted-note">From the pull at ' + esc(niceStamp(s.fetched_at)) + "; the one selected didn't include " + esc(label) + ".</p>";
+  var prevLegs = o.prev ? legIndex(o.prev, o.key) : {}, hasPrev = !!o.prev;
+  var srch = rt.searches || [], failed = srch.length && srch.every(function(q) { return q.status === "error"; });
+  if (!its.length) h += failed
+    ? '<p class="empty">This pull couldn\'t search ' + esc(label) + " — it's a problem on our end, not AA saying the flights are full. Pull again to retry.</p>"
+    : '<p class="empty">AA returned no flights for ' + esc(label) + " on this date.</p>";
+  its.forEach(function(it) {
+    var first = it.legs[0], last = it.legs[it.legs.length - 1], t = tight(it);
+    h += '<div class="itin"><div class="itin-head"><span class="when">' + esc(first.from) + " " + esc(first.dep) + " → " + esc(last.to) + " " + esc(last.arr) +
+      (last.arr_note ? ' <span class="sub">' + esc(last.arr_note.replace(/^Arrives /, "")) + "</span>" : "") + "</span>" +
+      (it.legs.length === 1 ? '<span class="via">nonstop</span>' : '<span class="layhead"><b>' + esc(it._lay.map(function(x) { return dur(x.mins); }).join(" + ")) + "</b> layover in " +
+        esc(it._lay.map(function(x) { return x.at; }).join(", ")) + (it._overnight ? " · overnight" : "") + "</span>") +
+      '<span class="tight">' + (it.legs.length === 1 ? "open seats " : "tightest leg ") + "<b>" + (t == null ? "–" : t) + "</b></span>" + costHtml(it) + "</div>" +
+      '<div class="scrollx"><table class="grid"><thead><tr><th>Flight</th><th>Times</th><th>Load</th><th class="r">Non-revs</th><th class="r">Open</th><th class="r">After listed non-revs</th><th>Open by cabin</th></tr></thead><tbody>' +
+      it.legs.map(function(l, i) { return legRow(l, prevLegs, hasPrev) + (i < it._lay.length ? '<tr class="layrow"><td colspan="7"><span class="laybig">' + esc(dur(it._lay[i].mins)) + "</span> layover in " + esc(it._lay[i].at) +
+        (it._lay[i].overnight ? " · overnight, departs " + esc(niceDate(addDays(S.date, it.legs[i + 1]._off))) : "") + "</td></tr>" : ""); }).join("") + "</tbody></table></div></div>";
+  });
+  var notes = [];
+  srch.forEach(function(q) {
+    var how = q.via ? "via " + q.via : (q.nonstop_only === false ? "with any connection" : "nonstop");
+    if (q.status === "none") notes.push("AA found no flights " + how + ".");
+    else if (q.status !== "ok") notes.push("Search " + how + " failed: " + (q.message || "unknown error") + ".");
+    else if (q.message) notes.push("Search " + how + ": " + q.message + ".");
+  });
+  if (s.note) notes.push(s.note);
+  if (hasPrev) notes.push("▲/▼ under Open compares with the pull before this one (" + niceStamp(o.prev.fetched_at) + ").");
+  if (notes.length) h += '<ul class="notes">' + notes.map(function(x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul>";
+  return h;
 }
 
 function renderWatch() {
@@ -536,11 +567,28 @@ function renderWatch() {
   var wd = document.getElementById("watch-date"); wd.min = todayIso(); if (!wd.value) wd.value = S.date >= todayIso() ? S.date : todayIso();
 }
 function pullDests() { return hubs().filter(function(h) { return !PULL_DESTS || PULL_DESTS.indexOf(h) >= 0; }); }
-function datesPerPull(dests) {
-  var n = dests.reduce(function(t, h) { return t + hubAirports(h).length * 2; }, 0);
-  return Math.max(1, Math.floor((INDEX.max_searches || 40) / Math.max(1, n)));
+function pullApts() { return INDEX.airports.filter(function(a) { return !PULL_APTS || PULL_APTS.indexOf(a) >= 0; }); }
+// A destination with a shorter list of its own (Munich: Detroit) ignores the airport choice.
+function ownList(h) { return hubAirports(h).length < INDEX.airports.length; }
+function perDate(dests) { return dests.reduce(function(t, h) { return t + (ownList(h) ? hubAirports(h) : pullApts()).length * 2; }, 0); }
+function datesPerPull(dests) { return Math.max(1, Math.floor((INDEX.max_searches || 40) / Math.max(1, perDate(dests)))); }
+function renderPullApts() {
+  var g = document.getElementById("pull-apts"), on = pullApts();
+  g.style.display = pullDests().some(function(h) { return !ownList(h); }) ? "" : "none";
+  g.querySelectorAll(".chip").forEach(function(b) { b.remove(); });
+  INDEX.airports.forEach(function(code) {
+    var b = document.createElement("button"); b.className = "chip"; b.type = "button"; b.textContent = code;
+    b.setAttribute("aria-pressed", on.indexOf(code) >= 0 ? "true" : "false");
+    b.addEventListener("click", function() {
+      var cur = pullApts(), i = cur.indexOf(code);
+      if (i >= 0) cur.splice(i, 1); else cur.push(code);
+      PULL_APTS = cur; renderPullDests(); renderPull();
+    });
+    g.appendChild(b);
+  });
 }
 function renderPullDests() {
+  renderPullApts();
   var g = document.getElementById("pull-dests"), on = pullDests();
   g.style.display = hubs().length > 1 ? "" : "none";
   g.querySelectorAll(".chip").forEach(function(b) { b.remove(); });
@@ -570,9 +618,14 @@ function renderPull() {
   h += (h ? " " : "") + '<span class="sub">' + left + " of " + PULL.max + " pulls left in this 24 hours" +
     (PULL.next_free ? "; next one frees up " + esc(niceStamp(PULL.next_free)) : "") + ".</span>";
   el.innerHTML = h;
-  var nd = pullDests().length, k = Math.min(WATCH.dates.length || 1, datesPerPull(pullDests()));
-  b.disabled = PULL.active || left <= 0 || !WATCH.dates.length || !nd;
-  b.textContent = PULL.active ? "Pull in progress" : !nd ? "Pick a destination" : "Pull " + k + (k === 1 ? " date" : " dates") + " now";
+  var ds = pullDests(), nd = ds.length, k = Math.min(WATCH.dates.length || 1, datesPerPull(ds));
+  var noApt = !pullApts().length && ds.some(function(h) { return !ownList(h); });
+  b.disabled = PULL.active || left <= 0 || !WATCH.dates.length || !nd || noApt;
+  document.getElementById("pull-about").textContent = !nd || noApt ? "" :
+    "Covers " + ds.map(function(h) { return hubName(h) + " (" + (ownList(h) ? hubAirports(h) : pullApts()).join(", ") + ")"; }).join(" and ") + ", both directions, for the first " +
+    (k === 1 ? "date" : k + " dates") + " on the list. About " + (2 + Math.round(0.6 * perDate(ds) * k)) +
+    " minutes once it starts; the Mac mini picks it up within 5. Up to 8 pulls in 24 hours, at least 30 minutes apart.";
+  b.textContent = PULL.active ? "Pull in progress" : !nd ? "Pick a destination" : noApt ? "Pick an airport" : "Pull " + k + (k === 1 ? " date" : " dates") + " now";
 }
 async function loadPull() {
   var was = PULL && PULL.active;
@@ -588,7 +641,7 @@ async function refreshIndex() {
   if (r.ok) { INDEX = await r.json(); renderControls(); renderWatch(); loadDay(); }
 }
 async function pullNow() {
-  var r = await fetch("/api/loads/pull", { method: "POST", headers: Object.assign({ "Content-Type": "application/json" }, authHeaders()), body: JSON.stringify({ dests: pullDests() }) });
+  var r = await fetch("/api/loads/pull", { method: "POST", headers: Object.assign({ "Content-Type": "application/json" }, authHeaders()), body: JSON.stringify({ dests: pullDests(), airports: pullApts() }) });
   var d = await r.json().catch(function() { return {}; });
   if (!r.ok) { document.getElementById("pull-stat").innerHTML = '<span class="bad">' + esc(d.error || "could not queue the pull") + "</span>"; if (r.status !== 400) setTimeout(loadPull, 2500); return; }
   PULL = d; renderPull(); clearTimeout(pullTimer); pullTimer = setTimeout(loadPull, 20000);
@@ -627,7 +680,7 @@ async function initApp() {
   document.getElementById("app").style.display = "block";
   var q = new URLSearchParams(location.search), t = todayIso();
   if (q.get("dir") === "from") S.dir = "from";
-  if (INDEX.airports.indexOf((q.get("apt") || "").toUpperCase()) >= 0) S.apt = q.get("apt").toUpperCase();
+  if (q.get("apt")) S.apts = q.get("apt").toUpperCase().split(",");
   S.hub = hubs()[0];
   if (hubs().indexOf((q.get("dest") || "").toUpperCase()) >= 0) S.hub = q.get("dest").toUpperCase();
   fixApt();
