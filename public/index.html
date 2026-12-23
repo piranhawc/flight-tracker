@@ -20,7 +20,7 @@
     --r:6px; --r-sm:4px;
   }
   * { margin:0; padding:0; box-sizing:border-box; }
-  body { background:var(--bg); color:var(--txt); font-family:'JetBrains Mono',monospace; height:100vh; display:flex; flex-direction:column; overflow:hidden; }
+  body { background:var(--bg); color:var(--txt); font-family:'JetBrains Mono',monospace; height:100vh; height:100dvh; display:flex; flex-direction:column; overflow:hidden; }
   ::-webkit-scrollbar { width:8px; height:8px; }
   ::-webkit-scrollbar-track { background:transparent; }
   ::-webkit-scrollbar-thumb { background:#222228; border-radius:4px; }
@@ -38,6 +38,21 @@
   #map-wrap { flex:0 0 45%; min-height:180px; position:relative; transition:flex .3s; }
   #map-wrap.tracking { flex:0 0 65%; }
   #map { width:100%; height:100%; }
+  /* Map hidden with the header's map button (remembered per device). */
+  #map-wrap.collapsed { flex:0 0 0 !important; height:0 !important; min-height:0 !important; overflow:hidden; }
+  /* Phones, foldables and short windows: the whole page scrolls, so the map
+     scrolls away with it. The old layout pinned body to 100vh with the list
+     scrolling inside whatever was left under the map — on iOS 100vh is taller
+     than the visible area, and with the commute/calendar panels open the
+     list shrank to nothing and the map sat stuck on top. */
+  @media (max-width: 900px), (max-height: 700px) {
+    body { height:auto; min-height:100dvh; overflow-x:hidden; overflow-y:auto; }
+    #header { position:sticky; top:0; z-index:1100; }
+    #main { overflow:visible; flex:none; }
+    #map-wrap { flex:none !important; height:34vh; min-height:150px; }
+    #map-wrap.tracking { height:48vh; }
+    #trips { flex:none; overflow:visible; }
+  }
   /* Leaflet's default attribution is a white box, which is unreadable-looking
      on a dark basemap. Restyled to match, NOT hidden — keeping the CARTO +
      OpenStreetMap credit legible is the condition of the free tile tier. */
@@ -245,6 +260,7 @@
     <a class="btn" href="/friends.html" title="Friends" style="text-decoration:none">👥<span class="blbl"> FRIENDS</span></a>
     <a class="btn" href="/fa-usage.html" title="FlightAware API usage" style="text-decoration:none">📊<span class="blbl"> FA</span></a>
     <a class="btn" href="/career-me.html" title="Retirement & upgrade projection (private)" style="text-decoration:none">📈<span class="blbl"> CAREER</span></a>
+    <button class="btn" id="map-btn" onclick="toggleMap()" title="Hide or show the map">🗺</button>
     <button class="btn" id="refresh-btn" onclick="loadFlights()">↻</button>
   </div>
 </div>
@@ -643,6 +659,7 @@ function initMap() {
   // attributionControl:false here only suppresses Leaflet's DEFAULT control at
   // bottom-right, where it would sit under the zoom buttons; the explicit one
   // below puts the same credit at bottom-left. The credit is not optional.
+  try { if (localStorage.getItem("map-hidden") === "1") { document.getElementById("map-wrap").classList.add("collapsed"); document.getElementById("map-btn").classList.add("active"); } } catch (e) {}
   map = L.map("map", { center:[39.8,-98.5], zoom:4, zoomControl:false, attributionControl:false });
   L.tileLayer(cartoTileUrl(), {
     maxZoom: 19,
@@ -2439,6 +2456,15 @@ setInterval(function() {
     fetchInboundForTrip(filteredTrips[selectedIdx]);
   }
 }, 2 * 60 * 1000);
+</script>
+<script>
+function toggleMap() {
+  var w = document.getElementById("map-wrap");
+  var hidden = w.classList.toggle("collapsed");
+  document.getElementById("map-btn").classList.toggle("active", hidden);
+  try { localStorage.setItem("map-hidden", hidden ? "1" : "0"); } catch (e) {}
+  if (!hidden && typeof map !== "undefined" && map) setTimeout(function(){ map.invalidateSize(); }, 50);
+}
 </script>
 </body>
 </html>
