@@ -1003,8 +1003,16 @@ function shouldRefreshReg(cached, dateParam) {
 // Lookup registration for a flight number on a specific date
 app.get("/api/fa/registration/:flightNum/:date", faGuard, async (req, res) => {
   if (!FA_API_KEY) return res.status(500).json({ error: "FA_API_KEY not configured" });
-  const { flightNum, date } = req.params;
-  const cacheKey = `AAL${flightNum}-${date}`;
+  const { flightNum } = req.params;
+  let { date } = req.params;
+  // ?out=<scheduled departure, UTC>&dep=<airport> pins the exact leg. A bare
+  // date can't: FA dates are UTC, so an evening departure matched the PREVIOUS
+  // day's flight, and an out-and-back on one number matched either direction.
+  const outMs = Date.parse(req.query.out || "");
+  const dep = /^[A-Z]{3}$/i.test(req.query.dep || "") ? String(req.query.dep).toUpperCase() : null;
+  const exact = Number.isFinite(outMs) && !!dep;
+  if (exact) date = new Date(outMs).toISOString().slice(0, 10);
+  const cacheKey = `AAL${flightNum}-${date}` + (exact ? `-${dep}` : "");
 
   const cached = regCache[cacheKey];
   if (cached && !shouldRefreshReg(cached, date)) return res.json(cached);
@@ -1036,6 +1044,11 @@ app.get("/api/fa/registration/:flightNum/:date", faGuard, async (req, res) => {
     const targetDateStr = targetDate.toISOString().split("T")[0];
     const flight = data.flights && data.flights.find(f => {
       if (!f.registration || f.cancelled) return false;
+      if (exact) {
+        const o = f.origin || {};
+        if (![o.code_iata, o.code_lid, o.code].includes(dep)) return false;
+        return Math.abs(Date.parse(f.scheduled_out || f.scheduled_off || "") - outMs) < 12 * HOUR_MS;
+      }
       const fDate = (f.scheduled_out || f.scheduled_off || "").split("T")[0];
       return fDate === targetDateStr;
     });
@@ -3762,7 +3775,8 @@ async function backfillFaActuals(legs) {
       const flightNum = (leg.flight_number || String(leg.flight || "").replace(/^(AAL|AA)/i, "")).replace(/^0+/, "") || "0";
       // /api/fa/registration is the existing endpoint that also returns
       // actuals; it goes through the FA throttle queue.
-      const r = await fetch(`http://127.0.0.1:${PORT}/api/fa/registration/${flightNum}/${leg.date}`);
+      const r = await fetch(`http://127.0.0.1:${PORT}/api/fa/registration/${flightNum}/${leg.date}`
+        + (leg.scheduled_out && leg.dep ? `?out=${encodeURIComponent(leg.scheduled_out)}&dep=${encodeURIComponent(leg.dep)}` : ""));
       if (!r.ok) continue;
       const d = await r.json();
       if (!d) continue;
