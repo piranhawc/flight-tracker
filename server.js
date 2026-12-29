@@ -1032,7 +1032,12 @@ app.get("/api/fa/registration/:flightNum/:date", faGuard, async (req, res) => {
     }
 
     // Query without date params — returns last ~14 days of this flight number
-    const resp = await faFetch("registration", `${FA_BASE}/flights/${ident}`);
+    // — but only one page, which a busy number fills in a week. For an exact leg
+    // inside FA's 10-day start limit, ask for just its own day.
+    const iso = ms => new Date(ms).toISOString().slice(0, 19) + "Z";
+    const span = exact && Date.now() - outMs < 9 * 24 * HOUR_MS
+      ? `?start=${iso(outMs - 12 * HOUR_MS)}&end=${iso(outMs + 12 * HOUR_MS)}` : "";
+    const resp = await faFetch("registration", `${FA_BASE}/flights/${ident}${span}`);
     if (!resp.ok) {
       const errText = await resp.text().catch(() => "");
       console.error(`FA registration lookup failed: ${resp.status} ${errText}`);
