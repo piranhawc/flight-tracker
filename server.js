@@ -2732,7 +2732,12 @@ function lbTitleCase(s) {
   return String(s || "").toLowerCase().replace(/\b([a-z])/g, (_, c) => c.toUpperCase());
 }
 function apaCrewToDisplayName(c) {
-  const first = c.nickname || c.first_name || "";
+  let first = c.nickname || c.first_name || "";
+  // No first name on this leg: use the one from another leg they were on.
+  if (!first && c.emp_num && crewCacheReady) {
+    const other = crewCache.findCrewByEmpNum(c.emp_num);
+    if (other) first = other.nickname || other.first_name || "";
+  }
   // Sabre crew name format is "LASTNAME [LASTNAME2 ...] INITIALS" — the
   // last whitespace-separated token is initials (1-3 capitals). For
   // multi-word last names like "EL KASSABANY AM" we need to keep both
@@ -2748,6 +2753,8 @@ function apaCrewToDisplayName(c) {
     }
   }
   if (first && last) return lbTitleCase(first) + " " + lbTitleCase(last);
+  // Still none: "K Slusser" rather than the raw "SLUSSER KS".
+  if (rawName && last !== rawName) return rawName.split(/\s+/).pop()[0] + " " + lbTitleCase(last);
   return rawName || "";
 }
 function normalizeLogbookLegKey(leg) {

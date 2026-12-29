@@ -289,7 +289,8 @@ Sabre access at all) and only reaches Sabre inside two narrow windows:
 | **Session refresh** | 4×/day (`35 2,8,14,20`) | `apa_login_requests.py` |
 | **New trip** | a trip appears in the calendar we've never seen | logbook import (fills crew immediately) |
 | Pre-trip | first leg departure **− 2h** | logbook import (fills crew for the trip) |
-| Post-trip | last leg arrival **+ 1h** | **crew re-pull for that trip** + logbook import + reconcile |
+| Post-trip | last leg arrival **+ 1h** | logbook import + reconcile (the crew re-pull is now the daily check's final pass) |
+| **Daily crew check** (2026-12-29) | ~every 23h from 3 days before a trip until it ends, then once after it ends (retried every 3h, up to 5 days) | crew re-pull for that trip (one lookup per leg) + logbook crew rewrite |
 | HI1/HI2 | every **3–4 days**, randomized time of day | `/schedule/current` refresh |
 
 **2026-09-23 — three changes after a six-day silent outage.**

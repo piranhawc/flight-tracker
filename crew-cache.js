@@ -42,6 +42,7 @@ function init() {
     CREATE INDEX IF NOT EXISTS idx_crew_date ON crew_cache(flight_date);
   `);
   migrateToInstanceKey();
+  cleanBorrowedNames();
   console.log(`[crew-cache] DB at ${DB_PATH} ready (${countAll()} legs cached)`);
   return db;
 }
@@ -98,6 +99,49 @@ function countAll() {
   return db.prepare("SELECT COUNT(*) AS n FROM crew_cache").get().n;
 }
 
+// Sabre's first-name table lists the crew that ORIGINATED the flight number,
+// and the service used to match it to our crew by seat alone, so some people
+// carry a stranger's first name (Dec 22 2026: "Lucas" Greenawald is Charlie).
+// Names the service has verified are left alone. Otherwise a first name must
+// fit the person's initials, and if half the pilots (or half the FAs) on a leg
+// don't fit, the table was another crew's and none of that group is trusted.
+function dropBorrowedNames(crew) {
+  const isPilot = c => /^(CA|FO|RC)$/i.test(String(c.seat || ""));
+  const misfit = c => {
+    const first = c.first_name || c.nickname;
+    const parts = String(c.name || "").trim().split(/\s+/);
+    if (!first || parts.length < 2) return false;
+    return first[0].toUpperCase() !== parts[parts.length - 1][0].toUpperCase();
+  };
+  const out = (crew || []).map(c => Object.assign({}, c));
+  for (const pilots of [true, false]) {
+    const group = out.filter(c => c.emp_num && !c.name_verified && (c.first_name || c.nickname) && isPilot(c) === pilots);
+    const bad = group.filter(misfit);
+    if (!bad.length) continue;
+    for (const c of (bad.length * 2 >= group.length ? group : bad)) {
+      c._borrowed_name = c.nickname || c.first_name;
+      c.nickname = null;
+      c.first_name = null;
+    }
+  }
+  return out;
+}
+
+// One pass over rows saved before the check existed. Safe to repeat.
+function cleanBorrowedNames() {
+  const upd = db.prepare("UPDATE crew_cache SET crew_json = ? WHERE rowid = ?");
+  let fixed = 0;
+  for (const r of db.prepare("SELECT rowid AS id, crew_json FROM crew_cache").all()) {
+    let before;
+    try { before = JSON.parse(r.crew_json); } catch (e) { continue; }
+    if (!Array.isArray(before)) continue;
+    const after = JSON.stringify(dropBorrowedNames(before));
+    if (after !== JSON.stringify(before)) { upd.run(after, r.id); fixed++; }
+  }
+  if (fixed) console.log(`[crew-cache] removed other people's first names from ${fixed} leg(s)`);
+  return fixed;
+}
+
 function upsertPairing(pairing) {
   if (!db) throw new Error("crew-cache not initialized");
   const start = pairingStart(pairing);
@@ -122,9 +166,15 @@ function upsertPairing(pairing) {
       -- stale captain because the sync then had nothing to replace it with.
       -- A non-empty crew still replaces wholesale, so a genuine crew change
       -- (a captain swapped mid-trip) overwrites as it should.
+      -- The old crew is only worth keeping while the slot still holds the same
+      -- flight; after a reassignment it belongs to a flight Mike isn't on.
       crew_json = CASE WHEN excluded.crew_json <> '[]'
+                         OR excluded.flight <> crew_cache.flight
+                         OR excluded.flight_date <> crew_cache.flight_date
                        THEN excluded.crew_json ELSE crew_cache.crew_json END,
       open_seats_json = CASE WHEN excluded.crew_json <> '[]'
+                         OR excluded.flight <> crew_cache.flight
+                         OR excluded.flight_date <> crew_cache.flight_date
                        THEN excluded.open_seats_json ELSE crew_cache.open_seats_json END,
       fetched_at = excluded.fetched_at
   `);
@@ -134,11 +184,16 @@ function upsertPairing(pairing) {
         pairing.ep, pairing.seq, start, idx,
         String(leg.flight || ""), leg.dep_apt || "", leg.dep_time || "",
         leg.arr_apt || "", leg.arr_time || "", leg.date || "",
-        JSON.stringify(leg.crew || []),
+        JSON.stringify(dropBorrowedNames(leg.crew || [])),
         JSON.stringify(leg.open_seats || []),
         new Date().toISOString()
       );
     });
+    // A reassigned trip can have fewer legs than the one it replaced.
+    if (legs.length) {
+      db.prepare("DELETE FROM crew_cache WHERE ep = ? AND seq = ? AND start_date = ? AND leg_idx >= ?")
+        .run(pairing.ep, pairing.seq, start, legs.length);
+    }
   });
   tx(pairing.legs || []);
 }
@@ -263,6 +318,7 @@ function findPairingsByLegDate(dates) {
 function findCrewByEmpNum(empNum) {
   if (!db || !empNum) return null;
   const target = String(empNum);
+  let fallback = null; // right person, but no first name on that row
   // LIKE filter narrows down the rows we have to JSON.parse. Try both quoted
   // ("emp_num":"51386") and unquoted ("emp_num":51386) forms — apa-sabre may
   // serialize emp numbers as strings OR integers depending on the source.
@@ -275,11 +331,13 @@ function findCrewByEmpNum(empNum) {
     try {
       const crew = JSON.parse(r.crew_json || "[]");
       for (const c of crew) {
-        if (c && String(c.emp_num || "") === target) return c;
+        if (!c || String(c.emp_num || "") !== target) continue;
+        if (c.nickname || c.first_name) return c;
+        fallback = fallback || c;
       }
     } catch (e) {}
   }
-  return null;
+  return fallback;
 }
 
-module.exports = { init, upsertPairing, mergePairing, getPairing, getLegByFlight, listAllPairings, countAll, findCrewByEmpNum, findPairingsByLegDate };
+module.exports = { init, dropBorrowedNames, upsertPairing, mergePairing, getPairing, getLegByFlight, listAllPairings, countAll, findCrewByEmpNum, findPairingsByLegDate };
