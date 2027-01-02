@@ -178,6 +178,7 @@ document.title=YEAR+" in flight";$("yr").textContent=$("login-year").textContent
 function esc(s){return String(s==null?"":s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
 function com(n){return Math.round(n).toLocaleString("en-US")}
 function pl(n,w){return com(n)+" "+w+(n===1?"":"s")}
+function dhm(m){return[String(Math.floor(m/1440)),"d",String(Math.floor(m%1440/60)),"h",String(m%60),"m"]}
 function hm(m){m=Math.round(m);return(m<60?"":Math.floor(m/60)+"h ")+String(m%60).padStart(2,"0")+"m"}
 
 /* ---------- data ---------- */
@@ -301,7 +302,7 @@ function size(c){var d=Math.min(2,devicePixelRatio||1),w=c.clientWidth,h=c.clien
 function setPlay(p){playing=p;$("play").innerHTML=p?PAUSE:PLAY;$("play").setAttribute("aria-label",p?"Pause":"Replay the year")}
 function readout(){
   var i=Math.min(L.length-1,Math.floor(pos)),q=L[i],fr=settled?1:Math.min(1,pos-i),b=i?L[i-1]:{cmi:0,cmn:0,cap:0};
-  $("n-legs").textContent=settled?L.length:(pos>0?i+1:0);$("n-mi").textContent=com(b.cmi+(q.cmi-b.cmi)*fr);var tm=Math.round(b.cmn+(q.cmn-b.cmn)*fr);$("n-hr").innerHTML=com(Math.floor(tm/60))+"<small>h</small> "+tm%60+"<small>m</small>";$("n-ap").textContent=settled||fr>.9?q.cap:Math.max(b.cap,i?0:1);
+  $("n-legs").textContent=settled?L.length:(pos>0?i+1:0);$("n-mi").textContent=com(b.cmi+(q.cmi-b.cmi)*fr);var tm=Math.round(b.cmn+(q.cmn-b.cmn)*fr);$("n-hr").innerHTML=dhm(tm).map(function(v,i){return i%2?"<small>"+v+"</small> ":v}).join("");$("n-ap").textContent=settled||fr>.9?q.cap:Math.max(b.cap,i?0:1);
   if(settled)$("now").innerHTML="";
   else{var d=new Date(q.date+"T12:00Z").toLocaleDateString("en-US",{month:"short",day:"numeric",timeZone:"UTC"});
     $("now").innerHTML="<b>"+esc(q.dep)+" to "+esc(q.arr)+"</b><span>"+d+", AA"+esc(q.fl)+"</span><span>"+esc([q.raw.aircraft_type?({A21N:"A321neo"}[q.raw.aircraft_type]||q.raw.aircraft_type):"",q.raw.registration||""].filter(Boolean).join(" "))+"</span>"}
@@ -429,7 +430,7 @@ function poster(x,W,H){
   var mi=com(t.cmi),z=100;x.font="800 100px "+disp;z=Math.min(345,100*(r-l)/x.measureText(mi).width);x.font="800 "+z+"px "+disp;x.fillText(mi,l-6,1374);
   x.fillStyle=dim;x.font="32px B612,Verdana";x.fillText("miles, or "+(t.cmi/EARTH).toFixed(1)+" times around the world",l,1466);
   var tm=Math.round(t.cmn);
-  [[l,[com(L.length)],"legs flown"],[l+290,[com(Math.floor(tm/60)),"h",String(tm%60),"m"],"flight time"],[l+760,[String(L.top.length)],"airports"]].forEach(function(n){var q=n[0]-3;
+  [[l,[com(L.length)],"legs flown"],[l+290,dhm(tm),"flight time"],[l+760,[String(L.top.length)],"airports"]].forEach(function(n){var q=n[0]-3;
     x.fillStyle=ink;n[1].forEach(function(v,i){x.font=i%2?"500 66px "+disp:"700 124px "+disp;x.fillText(v,q,1594);q+=x.measureText(v).width+(i%2?18:5)});
     x.fillStyle=dim;x.font="28px B612,Verdana";x.fillText(n[2],n[0],1636)});
   /* every day of the year, stacked by time of day */
