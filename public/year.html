@@ -413,18 +413,44 @@ function showTip(e){var t=e.target.closest&&e.target.closest("[data-tip]");if(!t
   tip.textContent=t.getAttribute("data-tip");tip.style.opacity=1;tip.style.left=Math.max(8,Math.min(innerWidth-tip.offsetWidth-8,e.clientX-tip.offsetWidth/2))+"px";tip.style.top=Math.max(8,e.clientY-tip.offsetHeight-14)+"px"}
 addEventListener("pointermove",showTip);addEventListener("pointerdown",showTip);addEventListener("scroll",function(){tip.style.opacity=0},{passive:true});
 
-/* ---------- share card: numbers and map only, no crew names ---------- */
+/* ---------- share card: the year as one passport page ---------- */
+function plane(x,X,Y,z,col){x.save();x.translate(X,Y);x.scale(z,z);x.fillStyle=col;x.beginPath();
+  [[13,0],[10,-2],[4,-2],[-3,-11],[-6,-11],[-2.5,-2],[-8,-2],[-11,-5.5],[-13,-5.5],[-11,0],[-13,5.5],[-11,5.5],[-8,2],[-2.5,2],[-6,11],[-3,11],[4,2],[10,2]].forEach(function(p,i){i?x.lineTo(p[0],p[1]):x.moveTo(p[0],p[1])});x.fill();x.restore()}
+function passport(x,W,H){
+  var t=L[L.length-1],X=44,Y=150,CW=W-88,CH=H-300,MH=800,g,i,ink="#eef3fc",dim="#9fb0cf",disp="'Saira Extra Condensed','Arial Narrow'",mono="'B612 Mono',Menlo,monospace";
+  g=x.createRadialGradient(W*.3,H*.75,80,W*.5,H*.5,H*.75);g.addColorStop(0,"#2f62c9");g.addColorStop(.5,"#1b3a86");g.addColorStop(1,"#0b1738");x.fillStyle=g;x.fillRect(0,0,W,H);
+  x.save();x.shadowColor="rgba(0,0,0,.6)";x.shadowBlur=70;x.shadowOffsetY=26;x.fillStyle="#070b16";x.beginPath();x.roundRect(X,Y,CW,CH,54);x.fill();x.restore();
+  x.save();x.beginPath();x.roundRect(X,Y,CW,CH,54);x.clip();
+  x.save();x.translate(X,Y+84);x.beginPath();x.rect(0,0,CW,MH-84);x.clip();drawGlobe(x,frame(CW,MH-84,{lon:-96,lat:6,lat0:6},.52),L.length,1.9,true);x.restore();
+  x.fillStyle="#05070d";x.fillRect(X,Y,CW,86);
+  g=x.createLinearGradient(0,Y+MH-170,0,Y+MH);g.addColorStop(0,"rgba(7,11,22,0)");g.addColorStop(1,"#070b16");x.fillStyle=g;x.fillRect(X,Y+MH-170,CW,172);
+  /* ORD to ORD, all the way across */
+  x.textBaseline="middle";x.textAlign="center";x.font="700 40px "+disp;
+  for(i=0;i<19;i++){var px=X+50+i*(CW-100)/18,c=GLOW[i<6?0:i<13?1:2];if(i===4||i===14){x.fillStyle=ink;x.fillText(L.top[0],px,Y+50)}else plane(x,px,Y+48,1,c)}
+  /* places visited */
+  var cc={};L.forEach(function(o){[o.dep,o.arr].forEach(function(a){if(GEO.airports[a])cc[GEO.airports[a][4]]=1})});cc=Object.keys(cc);
+  x.font="700 24px "+mono;cc.forEach(function(k,i){var q=W/2+(i-(cc.length-1)/2)*78;x.fillStyle="#070b16";x.strokeStyle="#5673ad";x.lineWidth=2;x.beginPath();x.roundRect(q-33,Y+MH-62,66,44,22);x.fill();x.stroke();x.fillStyle=ink;x.fillText(k,q,Y+MH-39)});
+  x.textAlign="left";x.textBaseline="alphabetic";
+  var l=X+50,y=Y+MH;
+  x.fillStyle=ink;x.font="800 92px "+disp;x.fillText(YEAR+" FLIGHT PASSPORT",l,y+98);
+  x.fillStyle=dim;x.font="24px B612,Verdana";x.fillText("Legs flown from the right seat. No deadheads.",l,y+142);
+  function st(a,parts,X0,Y0){x.fillStyle=dim;x.font="700 36px "+disp;x.fillText(a,X0,Y0);var q=X0;parts.forEach(function(p,i){x.font=i%2?"500 58px "+disp:"700 116px "+disp;x.fillStyle=ink;x.fillText(p,q,Y0+106);q+=x.measureText(p).width+(i%2?20:8)})}
+  var h=Math.round(t.cmn/60),al="1";
+  st("FLIGHTS",[com(L.length)],l,y+212);st("FLIGHT DISTANCE",[com(t.cmi),"mi"],l+400,y+212);
+  st("FLIGHT TIME",[String(Math.floor(h/24)),"d",String(h%24),"h"],l,y+392);st("AIRPORTS",[String(L.top.length)],l+400,y+392);st("AIRLINE",[al],l+720,y+392);
+  x.fillStyle="#26324c";x.fillRect(l,y+540,CW-100,2);
+  x.fillStyle=ink;x.font="26px "+mono;var n=Math.floor((CW-100)/x.measureText("<").width);
+  function mrz(a,b){return a+"<".repeat(Math.max(2,n-a.length-b.length))+b}
+  x.fillText(mrz(YEAR+"<<MICHAEL<GOEBEL","FO<A320"),l,y+592);x.fillText(mrz("AROUND<THE<WORLD<"+(t.cmi/EARTH).toFixed(1)+"<TIMES",L.top[0]),l,y+630);
+  if(YEAR==="2026"){x.textAlign="center";x.fillStyle=dim;x.font="30px B612,Verdana";x.fillText("Weirdest Captain: Tim McBride",W/2,y+CH-MH-46);x.textAlign="left"}
+  x.restore();
+}
 $("save").addEventListener("click",async function(){
-  var b=this,c=document.createElement("canvas"),W=c.width=1080,H=c.height=1920,x=c.getContext("2d"),t=L[L.length-1];
+  var b=this,c=document.createElement("canvas"),W=c.width=1080,H=c.height=1920,x=c.getContext("2d");
   b.textContent="Making card";
   try{
     await document.fonts.ready;
-    drawGlobe(x,frame(W,H,{lon:-96,lat:6,lat0:6},.5),L.length,2.3,true);
-    var g=x.createLinearGradient(0,H*.58,0,H*.76);g.addColorStop(0,"rgba(5,7,13,0)");g.addColorStop(1,"#05070d");x.fillStyle=g;x.fillRect(0,H*.58,W,H*.42);
-    x.textBaseline="alphabetic";x.fillStyle="#eef3fc";x.font="800 420px 'Saira Extra Condensed','Arial Narrow'";x.fillText(YEAR,58,390);
-    [[com(L.length),"legs flown"],[com(t.cmi),"miles"],[com(t.cmn/60),"block hours"],[String(L.top.length),"airports"]].forEach(function(n,i){var X=70+(i%2)*500,Y=1510+Math.floor(i/2)*210;
-      x.fillStyle="#eef3fc";x.font="700 170px 'Saira Extra Condensed','Arial Narrow'";x.fillText(n[0],X,Y);x.fillStyle="#98a4ba";x.font="30px B612,Verdana";x.fillText(n[1],X+4,Y+46)});
-    x.font="26px B612,Verdana";x.fillText("Around the world "+(t.cmi/EARTH).toFixed(1)+" times",74,1864);
+    passport(x,W,H);
     var blob=await new Promise(function(r){c.toBlob(r,"image/png")}),f=new File([blob],YEAR+"-in-flight.png",{type:"image/png"});
     if(matchMedia("(pointer: coarse)").matches&&navigator.canShare&&navigator.canShare({files:[f]})){try{await navigator.share({files:[f]})}catch(e){if(e.name!=="AbortError")throw e}}
     else{var a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=f.name;a.click();setTimeout(function(){URL.revokeObjectURL(a.href)},5000)}
