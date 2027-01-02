@@ -465,3 +465,16 @@ curl -sX POST $T/api/settings/apa-pollers -H "$A" -H 'Content-Type: application/
 
 `apa_sync_enabled` = master (gates everything, including on-demand).
 `apa_auto_pollers` = the periodic loops only; keep **false**.
+
+## APA logbook feed (flown legs)
+
+Down from 2026-07-25 because its token came from a headless browser, which APA
+refuses (see above). Since 2027-01-02 `apa-sabre-service/apa_sabre/apa_logbook.py`
+asks ADFS for it with a plain OIDC request using the saved session
+(`scope=openid`, `prompt=none`, and no `resource`: sending the one named in the site's bundle returns `invalid_resource`).
+
+- APA's flown record beats calendar and HI guesses, including legs marked missed.
+- A pairing can be flown twice in a month (9452, Jul 20 and 28 2026). Key legs by
+  pairing AND date; the backfill adds the date to the second one's id.
+- A trip that starts in one month stays in that month's summary.
+- Check: 2026 block in the logbook equals APA's `all-periods` total (31,489 min).

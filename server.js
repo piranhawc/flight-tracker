@@ -4397,12 +4397,21 @@ async function backfillFromApa({ since = null, force = false } = {}) {
     if (empsToResolve.size) await resolveEmpNames([...empsToResolve]);
 
     let monthCreated = 0, monthUpdated = 0;
+    // A pairing can be flown twice in a month (9452 ORD-ANC, Jul 20 and 28).
+    // The first keeps the plain id; later ones get their date added, or the
+    // second trip's times overwrite the first's.
+    const firstOut = (s) => (s.dutyPeriodSummaries || []).flatMap(d => d.legs || [])
+      .map(l => l.departure?.scheduled?.utc || l.departure?.actual?.utc || "").filter(Boolean).sort()[0] || "";
+    sequences.sort((a, b) => firstOut(a).localeCompare(firstOut(b)));
+    const seqsSeen = new Set();
     for (const seq of sequences) {
+      const repeatOf = seqsSeen.has(seq.sequenceNumber) ? `${seq.sequenceNumber}-${firstOut(seq).slice(0, 10)}` : seq.sequenceNumber;
+      seqsSeen.add(seq.sequenceNumber);
       for (const dp of seq.dutyPeriodSummaries || []) {
         for (const leg of dp.legs || []) {
           totalLegs++;
           if (leg.isDeadhead || leg.isCancelled || leg.isRemoved) { deadhead++; continue; }
-          const legId = makeApaLogId(year, month, seq.sequenceNumber, leg.index);
+          const legId = makeApaLogId(year, month, repeatOf, leg.index);
           const existing = logbook.legs[legId];
           if (existing && !force) {
             const userTouched = (existing.notes && String(existing.notes).trim()) || existing._user_edited === true;
