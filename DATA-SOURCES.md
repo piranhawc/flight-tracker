@@ -478,3 +478,6 @@ asks ADFS for it with a plain OIDC request using the saved session
   pairing AND date; the backfill adds the date to the second one's id.
 - A trip that starts in one month stays in that month's summary.
 - Check: 2026 block in the logbook equals APA's `all-periods` total (31,489 min).
+- Runs from `apa_sync_scheduler.py`, once per finished trip, 24h after it ends
+  (`/api/logbook/sync-current-month`, about 4 APA requests; retries every 6h for
+  5 days). The tracker's own daily backfill stays off with `apa_auto_pollers`.
