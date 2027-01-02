@@ -52,7 +52,8 @@ button{font:inherit;color:inherit;cursor:pointer}
 .deck>*{pointer-events:auto}
 .nums{display:flex;gap:clamp(18px,5vw,72px);align-items:flex-end;margin-bottom:12px;pointer-events:none}
 .nums div{min-width:0}
-.nums b{display:block;font:700 clamp(40px,7vw,92px)/.86 var(--disp);font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+.nums b{display:block;white-space:nowrap;font:700 clamp(40px,7vw,92px)/.86 var(--disp);font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+.nums small{font-size:.55em;font-weight:500}
 .nums span{font-size:12px;color:var(--dim)}
 .scrub{display:flex;gap:12px;align-items:center}
 #play{flex:none;width:48px;height:48px;padding:0;display:grid;place-items:center;border-radius:50%}
@@ -111,6 +112,8 @@ footer p{max-width:70ch}
   .recs{grid-template-columns:repeat(2,minmax(0,1fr));gap:30px 20px}
   .recs dd b{font-size:34px}
   .strip{height:56px}
+  .nums{gap:14px;justify-content:space-between}
+  .nums b{font-size:36px}
 }
 @media(max-height:560px){.hero{min-height:480px}.title h1{font-size:96px}}
 </style>
@@ -136,7 +139,7 @@ footer p{max-width:70ch}
     <div class="nums">
       <div><b id="n-legs">0</b><span>legs flown</span></div>
       <div><b id="n-mi">0</b><span>miles</span></div>
-      <div><b id="n-hr">0</b><span>block hours</span></div>
+      <div><b id="n-hr">0</b><span>flight time</span></div>
       <div><b id="n-ap">0</b><span>airports</span></div>
     </div>
     <div class="scrub">
@@ -298,7 +301,7 @@ function size(c){var d=Math.min(2,devicePixelRatio||1),w=c.clientWidth,h=c.clien
 function setPlay(p){playing=p;$("play").innerHTML=p?PAUSE:PLAY;$("play").setAttribute("aria-label",p?"Pause":"Replay the year")}
 function readout(){
   var i=Math.min(L.length-1,Math.floor(pos)),q=L[i],fr=settled?1:Math.min(1,pos-i),b=i?L[i-1]:{cmi:0,cmn:0,cap:0};
-  $("n-legs").textContent=settled?L.length:(pos>0?i+1:0);$("n-mi").textContent=com(b.cmi+(q.cmi-b.cmi)*fr);$("n-hr").textContent=com((b.cmn+(q.cmn-b.cmn)*fr)/60);$("n-ap").textContent=settled||fr>.9?q.cap:Math.max(b.cap,i?0:1);
+  $("n-legs").textContent=settled?L.length:(pos>0?i+1:0);$("n-mi").textContent=com(b.cmi+(q.cmi-b.cmi)*fr);var tm=Math.round(b.cmn+(q.cmn-b.cmn)*fr);$("n-hr").innerHTML=com(Math.floor(tm/60))+"<small>h</small> "+tm%60+"<small>m</small>";$("n-ap").textContent=settled||fr>.9?q.cap:Math.max(b.cap,i?0:1);
   if(settled)$("now").innerHTML="";
   else{var d=new Date(q.date+"T12:00Z").toLocaleDateString("en-US",{month:"short",day:"numeric",timeZone:"UTC"});
     $("now").innerHTML="<b>"+esc(q.dep)+" to "+esc(q.arr)+"</b><span>"+d+", AA"+esc(q.fl)+"</span><span>"+esc([q.raw.aircraft_type?({A21N:"A321neo"}[q.raw.aircraft_type]||q.raw.aircraft_type):"",q.raw.registration||""].filter(Boolean).join(" "))+"</span>"}
@@ -420,11 +423,15 @@ function poster(x,W,H){
   g=x.createLinearGradient(0,H*.5,0,H*.66);g.addColorStop(0,"rgba(5,7,13,0)");g.addColorStop(1,"#05070d");x.fillStyle=g;x.fillRect(0,H*.5,W,H*.5);
   x.textBaseline="alphabetic";x.textAlign="left";
   x.fillStyle=ink;x.font="800 300px "+disp;x.fillText(YEAR,l-8,282);
+  /* name, set to the height of the year beside it */
+  var nx=l+x.measureText(YEAR).width+22;x.font="700 137px "+disp;x.fillText("MIKE",nx,168);x.fillText("GOEBEL",nx,282);
   /* miles run the full width; everything else sits under them */
   var mi=com(t.cmi),z=100;x.font="800 100px "+disp;z=Math.min(345,100*(r-l)/x.measureText(mi).width);x.font="800 "+z+"px "+disp;x.fillText(mi,l-6,1374);
   x.fillStyle=dim;x.font="32px B612,Verdana";x.fillText("miles, or "+(t.cmi/EARTH).toFixed(1)+" times around the world",l,1466);
-  [[com(L.length),"legs flown"],[com(t.cmn/60),"block hours"],[String(L.top.length),"airports"]].forEach(function(n,i){var X=l+i*340;
-    x.fillStyle=ink;x.font="700 124px "+disp;x.fillText(n[0],X-3,1594);x.fillStyle=dim;x.font="28px B612,Verdana";x.fillText(n[1],X,1636)});
+  var tm=Math.round(t.cmn);
+  [[l,[com(L.length)],"legs flown"],[l+290,[com(Math.floor(tm/60)),"h",String(tm%60),"m"],"flight time"],[l+760,[String(L.top.length)],"airports"]].forEach(function(n){var q=n[0]-3;
+    x.fillStyle=ink;n[1].forEach(function(v,i){x.font=i%2?"500 66px "+disp:"700 124px "+disp;x.fillText(v,q,1594);q+=x.measureText(v).width+(i%2?18:5)});
+    x.fillStyle=dim;x.font="28px B612,Verdana";x.fillText(n[2],n[0],1636)});
   /* every day of the year, stacked by time of day */
   var base=1766,hh=100,cw=(r-l)/366,mx=0;for(k in days)mx=Math.max(mx,days[k].min);
   for(k in days){var y=base;days[k].parts.forEach(function(v,p){var h=v/mx*hh;if(!h)return;x.fillStyle=COL[p];x.fillRect(l+k*cw,y-h,cw*.95,h);y-=h})}
